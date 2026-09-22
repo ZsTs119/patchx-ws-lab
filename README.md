@@ -182,8 +182,8 @@ sudo bash server/deploy-sidecar.sh
 
 账号约定：
 
-- 外部英语测试：`px_ext_en`，登录后锁定小精灵英语环境并自动连接。
-- 外部日语测试：`px_ext_ja`，登录后锁定小精灵日语环境并自动连接。
+- 外部英语测试：`px_ext_en`，登录后锁定小精灵英语测试环境并自动连接。
+- 外部日语测试：`px_ext_ja`，登录后锁定小精灵日语测试环境并自动连接。
 - 外部中文测试：`px_ext_zh`，登录后锁定小精灵测试环境并自动连接。
 - 内部人员：使用员工姓名拼音或公司账号前缀，例如 `zhangsan`；默认进入纯净对话页，可点击“调试台”进入完整测试台。
 
@@ -229,12 +229,14 @@ GitHub Pages 是纯静态 HTTPS 页面，适合预览仓库文件，不承载同
 | 环境 | WebSocket | Dev REST |
 |------|-----------|----------|
 | 小精灵生产环境 | `wss://ws-lab.patch-x.cn/env/prod/ws` | `https://ws-lab.patch-x.cn/env/prod/api/v1/dev/ws-lab` |
+| 小精灵日语生产环境 | `wss://ws-lab.patch-x.cn/env/ja-prod/ws` | `https://ws-lab.patch-x.cn/env/ja-prod/api/v1/dev/ws-lab` |
+| 小精灵英语生产环境 | `wss://ws-lab.patch-x.cn/env/en-prod/ws` | `https://ws-lab.patch-x.cn/env/en-prod/api/v1/dev/ws-lab` |
 | 小精灵测试环境 7003 | `wss://ws-lab.patch-x.cn/env/test/ws` | `https://ws-lab.patch-x.cn/env/test/api/v1/dev/ws-lab` |
 | 小精灵测试环境 7002 | `wss://ws-lab.patch-x.cn/env/test-7002/ws` | `https://ws-lab.patch-x.cn/env/test-7002/api/v1/dev/ws-lab` |
 | 小精灵测试环境 7004 | `wss://ws-lab.patch-x.cn/env/test-7004/ws` | `https://ws-lab.patch-x.cn/env/test-7004/api/v1/dev/ws-lab` |
 | 小精灵测试环境 6001 | `wss://ws-lab.patch-x.cn/env/test-6001/ws` | `https://ws-lab.patch-x.cn/env/test-6001/api/v1/dev/ws-lab` |
-| 小精灵日语环境 | `wss://ws-lab.patch-x.cn/env/ja/ws` | `https://ws-lab.patch-x.cn/env/ja/api/v1/dev/ws-lab` |
-| 小精灵英语环境 | `wss://ws-lab.patch-x.cn/env/en/ws` | `https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab` |
+| 小精灵日语测试环境 | `wss://ws-lab.patch-x.cn/env/ja/ws` | `https://ws-lab.patch-x.cn/env/ja/api/v1/dev/ws-lab` |
+| 小精灵英语测试环境 | `wss://ws-lab.patch-x.cn/env/en/ws` | `https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab` |
 | 小精灵泰国测试环境 | `wss://ws-lab.patch-x.cn/env/th/ws` | `https://ws-lab.patch-x.cn/env/th/api/v1/dev/ws-lab` |
 
 也可以通过 URL 参数直接指定：
@@ -257,15 +259,19 @@ https://ws-lab.internal.example.com/?ws=wss%3A%2F%2Fai.example.com%2Fws&rest=htt
 | 环境 | WS upstream | Dev REST upstream |
 |------|-------------|-------------------|
 | 小精灵生产环境 | `14.103.229.80:8460` | `14.103.229.80:8410` |
+| 小精灵日语生产环境 | `10.146.0.4:8460` | `10.146.0.4:8410` |
+| 小精灵英语生产环境 | `10.128.0.20:8460` | `10.128.0.20:8410` |
 | 小精灵测试环境 7003 | `14.103.222.77:7003` | `14.103.222.77:7103` |
 | 小精灵测试环境 7002 | `14.103.222.77:7002` | `14.103.222.77:7102` |
 | 小精灵测试环境 7004 | `14.103.222.77:7004` | `14.103.222.77:7104` |
 | 小精灵测试环境 6001 | `14.103.222.77:6001` | `14.103.222.77:6101` |
-| 小精灵日语环境 | `199.223.236.153:7002` | `199.223.236.153:7102` |
-| 小精灵英语环境 | `199.223.236.153:7001` | `199.223.236.153:7101` |
+| 小精灵日语测试环境 | `199.223.236.153:7002` | `199.223.236.153:7102` |
+| 小精灵英语测试环境 | `199.223.236.153:7001` | `199.223.236.153:7101` |
 | 小精灵泰国测试环境 | `199.223.236.153:7003` | `199.223.236.153:7103` |
 
 泰国环境使用独立的 `/env/th/` 路径，与国内“小精灵测试环境 7003”的 `/env/test/` 区分。新增或更新此预设时，需要同步部署静态页面和 Caddy 的 WS、REST 两条代理规则；仅更新页面不会自动配置代理。
+
+日语、英语生产环境分别使用 `/env/ja-prod/`、`/env/en-prod/`，通过网关内网通路访问 8460（WS）和 8410（REST）。原 `/env/ja/`、`/env/en/` 保留为测试环境，既有外测账号绑定不变。
 
 连接 WebSocket 时，WS Lab 会自动在握手 URL 上补齐当前身份：
 

@@ -70,6 +70,20 @@ const builtInEndpointConfigs = [
     remote: true
   },
   {
+    id: "sprite-ja-prod",
+    label: "小精灵日语生产环境",
+    ws: "wss://ws-lab.patch-x.cn/env/ja-prod/ws",
+    rest: "https://ws-lab.patch-x.cn/env/ja-prod/api/v1/dev/ws-lab",
+    remote: true
+  },
+  {
+    id: "sprite-en-prod",
+    label: "小精灵英语生产环境",
+    ws: "wss://ws-lab.patch-x.cn/env/en-prod/ws",
+    rest: "https://ws-lab.patch-x.cn/env/en-prod/api/v1/dev/ws-lab",
+    remote: true
+  },
+  {
     id: "sprite-test",
     label: "小精灵测试环境 7003",
     ws: "wss://ws-lab.patch-x.cn/env/test/ws",
@@ -99,14 +113,14 @@ const builtInEndpointConfigs = [
   },
   {
     id: "sprite-ja",
-    label: "小精灵日语环境",
+    label: "小精灵日语测试环境",
     ws: "wss://ws-lab.patch-x.cn/env/ja/ws",
     rest: "https://ws-lab.patch-x.cn/env/ja/api/v1/dev/ws-lab",
     remote: true
   },
   {
     id: "sprite-en",
-    label: "小精灵英语环境",
+    label: "小精灵英语测试环境",
     ws: "wss://ws-lab.patch-x.cn/env/en/ws",
     rest: "https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab",
     remote: true
