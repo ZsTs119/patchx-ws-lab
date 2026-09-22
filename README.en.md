@@ -248,6 +248,7 @@ Built-in remote environments:
 | 小精灵测试环境 6001 | `wss://ws-lab.patch-x.cn/env/test-6001/ws` | `https://ws-lab.patch-x.cn/env/test-6001/api/v1/dev/ws-lab` |
 | 小精灵日语环境 | `wss://ws-lab.patch-x.cn/env/ja/ws` | `https://ws-lab.patch-x.cn/env/ja/api/v1/dev/ws-lab` |
 | 小精灵英语环境 | `wss://ws-lab.patch-x.cn/env/en/ws` | `https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab` |
+| 小精灵泰国测试环境 | `wss://ws-lab.patch-x.cn/env/th/ws` | `https://ws-lab.patch-x.cn/env/th/api/v1/dev/ws-lab` |
 
 You can also pass them through URL parameters:
 
@@ -275,6 +276,9 @@ Recommended backend mapping for `ws-lab.patch-x.cn`: Caddy owns the public HTTPS
 | 小精灵测试环境 6001 | `14.103.222.77:6001` | `14.103.222.77:6101` |
 | 小精灵日语环境 | `199.223.236.153:7002` | `199.223.236.153:7102` |
 | 小精灵英语环境 | `199.223.236.153:7001` | `199.223.236.153:7101` |
+| 小精灵泰国测试环境 | `199.223.236.153:7003` | `199.223.236.153:7103` |
+
+The Thailand environment uses `/env/th/`, separate from the domestic port-7003 environment at `/env/test/`. Deploy the static preset update together with both Caddy routes (WS and REST); updating the page alone does not configure the proxy.
 
 When WS Lab opens a WebSocket, it automatically appends the current identity to the handshake URL:
 

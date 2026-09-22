@@ -112,6 +112,13 @@ const builtInEndpointConfigs = [
     remote: true
   },
   {
+    id: "sprite-th",
+    label: "小精灵泰国测试环境",
+    ws: "wss://ws-lab.patch-x.cn/env/th/ws",
+    rest: "https://ws-lab.patch-x.cn/env/th/api/v1/dev/ws-lab",
+    remote: true
+  },
+  {
     id: "local",
     label: "本机默认",
     ws: "ws://localhost:8460",
