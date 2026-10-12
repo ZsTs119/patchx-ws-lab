@@ -251,6 +251,7 @@ Built-in remote environments:
 | 小精灵日语测试环境 | `wss://ws-lab.patch-x.cn/env/ja/ws` | `https://ws-lab.patch-x.cn/env/ja/api/v1/dev/ws-lab` |
 | 小精灵英语测试环境 | `wss://ws-lab.patch-x.cn/env/en/ws` | `https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab` |
 | 小精灵泰国测试环境 | `wss://ws-lab.patch-x.cn/env/th/ws` | `https://ws-lab.patch-x.cn/env/th/api/v1/dev/ws-lab` |
+| 小精灵越南测试环境 | `wss://ws-lab.patch-x.cn/env/vi/ws` | `https://ws-lab.patch-x.cn/env/vi/api/v1/dev/ws-lab` |
 
 You can also pass them through URL parameters:
 
@@ -281,6 +282,9 @@ Recommended backend mapping for `ws-lab.patch-x.cn`: Caddy owns the public HTTPS
 | 小精灵日语测试环境 | `199.223.236.153:7002` | `199.223.236.153:7102` |
 | 小精灵英语测试环境 | `199.223.236.153:7001` | `199.223.236.153:7101` |
 | 小精灵泰国测试环境 | `199.223.236.153:7003` | `199.223.236.153:7103` |
+| 小精灵越南测试环境 | `199.223.236.153:7004` | `199.223.236.153:7104` |
+
+The Vietnam test environment uses `/env/vi/`, forwarding WS to `199.223.236.153:7004` and Dev REST to `199.223.236.153:7104`. It is separate from the domestic `/env/test-7004/` environment. Add both Caddy routes when deploying this preset.
 
 The Thailand environment uses `/env/th/`, separate from the domestic port-7003 environment at `/env/test/`. Deploy the static preset update together with both Caddy routes (WS and REST); updating the page alone does not configure the proxy.
 

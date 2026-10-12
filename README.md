@@ -238,6 +238,7 @@ GitHub Pages 是纯静态 HTTPS 页面，适合预览仓库文件，不承载同
 | 小精灵日语测试环境 | `wss://ws-lab.patch-x.cn/env/ja/ws` | `https://ws-lab.patch-x.cn/env/ja/api/v1/dev/ws-lab` |
 | 小精灵英语测试环境 | `wss://ws-lab.patch-x.cn/env/en/ws` | `https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab` |
 | 小精灵泰国测试环境 | `wss://ws-lab.patch-x.cn/env/th/ws` | `https://ws-lab.patch-x.cn/env/th/api/v1/dev/ws-lab` |
+| 小精灵越南测试环境 | `wss://ws-lab.patch-x.cn/env/vi/ws` | `https://ws-lab.patch-x.cn/env/vi/api/v1/dev/ws-lab` |
 
 也可以通过 URL 参数直接指定：
 
@@ -268,6 +269,9 @@ https://ws-lab.internal.example.com/?ws=wss%3A%2F%2Fai.example.com%2Fws&rest=htt
 | 小精灵日语测试环境 | `199.223.236.153:7002` | `199.223.236.153:7102` |
 | 小精灵英语测试环境 | `199.223.236.153:7001` | `199.223.236.153:7101` |
 | 小精灵泰国测试环境 | `199.223.236.153:7003` | `199.223.236.153:7103` |
+| 小精灵越南测试环境 | `199.223.236.153:7004` | `199.223.236.153:7104` |
+
+越南测试环境使用 `/env/vi/`，WS upstream 为 `199.223.236.153:7004`，Dev REST upstream 为 `199.223.236.153:7104`；与国内 `/env/test-7004/` 是两个独立环境。上线时需一并添加 Caddy 的 WS、REST 代理规则。
 
 泰国环境使用独立的 `/env/th/` 路径，与国内“小精灵测试环境 7003”的 `/env/test/` 区分。新增或更新此预设时，需要同步部署静态页面和 Caddy 的 WS、REST 两条代理规则；仅更新页面不会自动配置代理。
 
