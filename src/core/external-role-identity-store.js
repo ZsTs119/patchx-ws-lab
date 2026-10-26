@@ -1,4 +1,4 @@
-import { createIdentity, createUuid, ROLE_CODES } from "./identity-factory.js?v=20260717-external-role2";
+import { createIdentity, createUuid, ROLE_CODES } from "./identity-factory.js?v=20261026-brazil";
 
 export const EXTERNAL_ROLE_STORAGE_PREFIX = "patchx-ws-lab-external-device-identity-v2:";
 export const LEGACY_EXTERNAL_ROLE_STORAGE_KEY = "patchx-ws-lab-external-device-identity-v1";

@@ -1,0 +1,134 @@
+{
+  "id": "llm-duplicate-reply-guard",
+  "name": "LLM 重复回答闭环守护",
+  "area": "LLM / TTS / History",
+  "version": "1.0.1",
+  "description": "使用仅限 /test 的 request-scoped fixture 验收 thinking 闭合标签重放、共享前缀分叉保留、空名称工具调用和正常重复句式。Provider SSE 解析由 Go fake-SSE 测试单独证明；跨 response pass TTS replay guard 未触发。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "module.llm-think-close-duplicate-single-audio",
+      "label": "LLM · 异常闭合标签只播一套",
+      "description": "fixture 绕过 Provider transport，证明 ai_talk 后置安全网、TTS 和 durable assistant 只接收一套固定回复。",
+      "precondition": "本地 /test WebSocket、TTS 和 Dev REST 日志可用；Nacos 保持关闭。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws", "path": "/test", "query": { "llm_stream_fixture": "think_close_duplicate_reply" } },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请给出固定测试回答" },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "固定回答", "timeout_ms": 90000 },
+        { "action": "expect_binary", "timeout_ms": 45000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "ws_lab_llm_stream_fixture name=think_close_duplicate_reply",
+            "llm_thinking_filter_summary",
+            "unexpected_close_count=1",
+            "suppressed_replay_runes=5",
+            "assistant_store_policy"
+          ],
+          "timeout_ms": 120000
+        },
+        { "action": "expect_no_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "固定回答", "timeout_ms": 1500 },
+        { "action": "disconnect" }
+      ]
+    },
+    {
+      "id": "module.llm-think-close-shared-prefix-divergence-preserved",
+      "label": "LLM · 异常闭合标签后共享前缀分叉保留",
+      "description": "fixture 在孤立闭合标签后发送与已播正文共享开头但后续不同的句子，证明候选只有完整相同时才抑制，部分匹配不会吞字。",
+      "precondition": "本地 /test WebSocket、TTS 和 Dev REST 日志可用；Nacos 保持关闭。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws", "path": "/test", "query": { "llm_stream_fixture": "think_close_shared_prefix_divergence" } },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请执行共享前缀分叉保留测试" },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "天气晴朗。", "timeout_ms": 90000 },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "天气转阴。", "timeout_ms": 90000 },
+        { "action": "expect_binary", "timeout_ms": 45000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "ws_lab_llm_stream_fixture name=think_close_shared_prefix_divergence",
+            "llm_thinking_filter_summary",
+            "unexpected_close_count=1",
+            "suppressed_replay_runes=0"
+          ],
+          "any_keywords": [
+            "assistant_store_policy",
+            "speculative|promote_assistant_to_durable"
+          ],
+          "timeout_ms": 120000
+        },
+        { "action": "disconnect" }
+      ]
+    },
+    {
+      "id": "module.llm-empty-name-tool-single-reply",
+      "label": "LLM · 空名称工具调用不重入",
+      "description": "正文后注入 ID 非空、name 为空、arguments={} 的结构化调用，验收不执行工具、不写畸形工具历史且只保留正文。",
+      "precondition": "本地 /test WebSocket、TTS 和 Dev REST 日志可用；Nacos 保持关闭。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws", "path": "/test", "query": { "llm_stream_fixture": "empty_name_tool_call" } },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请执行空名称工具测试" },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "固定回答", "timeout_ms": 90000 },
+        { "action": "expect_binary", "timeout_ms": 45000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "ws_lab_llm_stream_fixture name=empty_name_tool_call",
+            "llm_tool_call_malformed",
+            "reason=empty_name",
+            "action=keep_reply",
+            "assistant_store_policy"
+          ],
+          "timeout_ms": 120000
+        },
+        {
+          "action": "log_expect_absent",
+          "keywords": [
+            "不支持的函数调用: , 启动兜底回复",
+            "MCP函数调用结果"
+          ],
+          "timeout_ms": 1800
+        },
+        { "action": "disconnect" }
+      ]
+    },
+    {
+      "id": "module.llm-normal-repeated-phrase-preserved",
+      "label": "LLM · 正常重复句式保留",
+      "description": "无控制标签的正常重复短语保持原样，证明修复不是全局文本去重。",
+      "precondition": "本地 /test WebSocket 和 TTS 可用；Nacos 保持关闭。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws", "path": "/test", "query": { "llm_stream_fixture": "normal_repeated_phrase" } },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请执行正常重复短语测试" },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "请保留，", "timeout_ms": 90000 },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload_text_contains": "请保留！", "timeout_ms": 90000 },
+        { "action": "expect_binary", "timeout_ms": 45000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 120000 },
+        { "action": "log_expect", "keywords": ["ws_lab_llm_stream_fixture name=normal_repeated_phrase", "assistant_store_policy"], "timeout_ms": 120000 },
+        { "action": "disconnect" }
+      ]
+    }
+  ]
+}

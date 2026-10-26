@@ -5,10 +5,10 @@ import {
   inferRoleFromDeviceId,
   ROLE_CODES,
   ROLE_OPTIONS
-} from "./core/identity-factory.js?v=20260717-external-role2";
-import { AudioStreamer, base64ToBlob, getProfileFromInputs } from "./core/audio-engine.js?v=20260717-external-role2";
-import { DownlinkAudioPlayer } from "./core/downlink-audio-player.js?v=20260717-external-role2";
-import { DevLabApi } from "./core/dev-lab-api.js?v=20260717-external-role2";
+} from "./core/identity-factory.js?v=20261026-brazil";
+import { AudioStreamer, base64ToBlob, getProfileFromInputs } from "./core/audio-engine.js?v=20261026-brazil";
+import { DownlinkAudioPlayer } from "./core/downlink-audio-player.js?v=20261026-brazil";
+import { DevLabApi } from "./core/dev-lab-api.js?v=20261026-brazil";
 import {
   createFreshRoleIdentity,
   getExternalRoleStorageKey,
@@ -17,19 +17,19 @@ import {
   normalizeExternalAccountKey,
   normalizeExternalRoleRecord,
   saveExternalRoleRecord
-} from "./core/external-role-identity-store.js?v=20260717-external-role2";
+} from "./core/external-role-identity-store.js?v=20261026-brazil";
 import {
   createExternalRoleSwitchController,
   isRuntimeOwnerCurrent
-} from "./core/external-role-switch-controller.js?v=20260717-external-role2";
-import { eventText, ProtocolStore } from "./core/protocol-store.js?v=20260717-external-role2";
-import { ModuleHost } from "./core/module-host.js?v=20260717-external-role2";
-import { ScenarioRunner } from "./core/scenario-runner.js?v=20260717-external-role2";
-import { isWsAttemptCancelledError, WsClient } from "./core/ws-client.js?v=20260717-external-role2";
-import { WsLabAuthApi } from "./core/ws-lab-auth-api.js?v=20260717-external-role2";
-import { enhanceFilePickers } from "./ui/file-picker.js?v=20260717-external-role2";
-import { activateTab, bindTabs } from "./ui/tabs.js?v=20260717-external-role2";
-import { enhanceSelectControls, refreshSelectControl, refreshSelectControls } from "./ui/select-popover.js?v=20260717-external-role2";
+} from "./core/external-role-switch-controller.js?v=20261026-brazil";
+import { eventText, ProtocolStore } from "./core/protocol-store.js?v=20261026-brazil";
+import { ModuleHost } from "./core/module-host.js?v=20261026-brazil";
+import { ScenarioRunner } from "./core/scenario-runner.js?v=20261026-brazil";
+import { isWsAttemptCancelledError, WsClient } from "./core/ws-client.js?v=20261026-brazil";
+import { WsLabAuthApi } from "./core/ws-lab-auth-api.js?v=20261026-brazil";
+import { enhanceFilePickers } from "./ui/file-picker.js?v=20261026-brazil";
+import { activateTab, bindTabs } from "./ui/tabs.js?v=20261026-brazil";
+import { enhanceSelectControls, refreshSelectControl, refreshSelectControls } from "./ui/select-popover.js?v=20261026-brazil";
 
 const STORAGE_KEY = "patchx-ws-lab-v1";
 const MOBILE_ACCOUNT_HINT_KEY = "patchx-ws-lab-mobile-account-hint-v1";
@@ -137,6 +137,13 @@ const builtInEndpointConfigs = [
     label: "小精灵越南测试环境",
     ws: "wss://ws-lab.patch-x.cn/env/vi/ws",
     rest: "https://ws-lab.patch-x.cn/env/vi/api/v1/dev/ws-lab",
+    remote: true
+  },
+  {
+    id: "sprite-br",
+    label: "小精灵巴西测试环境",
+    ws: "wss://ws-lab.patch-x.cn/env/br/ws",
+    rest: "https://ws-lab.patch-x.cn/env/br/api/v1/dev/ws-lab",
     remote: true
   },
   {
@@ -468,7 +475,8 @@ const scenarioRunner = new ScenarioRunner({
     startMic: () => startMicInput({ rethrow: true }),
     stopMic: () => stopMicInput(),
     unlockPlayback: () => unlockDownlinkPlayback(),
-    getPlaybackStats: () => downlinkAudioPlayer?.stats(),
+    resetPlaybackStats: () => downlinkAudioPlayer?.clear("scenario_reset", { keepUnlocked: true, keepStats: false }),
+    getPlaybackStats: (options) => downlinkAudioPlayer?.stats(options),
     getConversationText: () => dom.conversationList?.textContent || "",
     getConnectionState: () => dom.connectionPill?.dataset.state || "idle",
     ensureWsReadyForScenarioSend: () => ensureWsReadyForUserSend("", { source: "scenario", preserveInput: true }),
@@ -1740,6 +1748,8 @@ function bindEvents() {
     "playbackFormatInput",
     "playbackSampleRateInput",
     "playbackFrameDurationInput",
+    "playbackDeliveryModeInput",
+    "playbackMusicDeliveryModeInput",
     "micEchoCancellationInput",
     "micNoiseSuppressionInput",
     "micAutoGainControlInput",
@@ -2721,7 +2731,9 @@ function buildHello(identity = readIdentityFromInputs()) {
       format: dom.playbackFormatInput.value,
       sample_rate: Number(dom.playbackSampleRateInput.value),
       channels: 1,
-      frame_duration: Number(dom.playbackFrameDurationInput.value)
+      frame_duration: Number(dom.playbackFrameDurationInput.value),
+      delivery_mode: dom.playbackDeliveryModeInput.value,
+      music_delivery_mode: dom.playbackMusicDeliveryModeInput.value
     };
   }
   if (dom.helloFeaturesToggle.checked) {
@@ -2908,13 +2920,24 @@ function getDraftAudioProfileSafe() {
 }
 
 function getDraftPlaybackProfileSafe() {
-  if (!dom.playbackFormatInput) return { format: "opus", sampleRate: 24000, frameDuration: 60 };
+  if (!dom.playbackFormatInput) {
+    return {
+      format: "opus",
+      sampleRate: 24000,
+      frameDuration: 60,
+      deliveryMode: "paced",
+      musicDeliveryMode: "paced"
+    };
+  }
   return getDraftPlaybackProfile();
 }
 
 function formatAudioProfile(profile) {
   if (!profile) return "未连接";
-  return `${profile.format}/${profile.sampleRate}/${profile.frameDuration}ms`;
+  const delivery = profile.deliveryMode
+    ? `/text:${profile.deliveryMode}/music:${profile.musicDeliveryMode || "paced"}`
+    : "";
+  return `${profile.format}/${profile.sampleRate}/${profile.frameDuration}ms${delivery}`;
 }
 
 function formatAudioProfilePair(audioProfile, playbackProfile) {
@@ -3012,6 +3035,8 @@ function applyFullDuplexTTSAudioDefaults(options = {}) {
   dom.playbackFormatInput.value = "pcm";
   dom.playbackSampleRateInput.value = "24000";
   dom.playbackFrameDurationInput.value = "60";
+  dom.playbackDeliveryModeInput.value = "paced";
+  dom.playbackMusicDeliveryModeInput.value = "paced";
   dom.helloPlaybackToggle.checked = true;
   applyMicConstraintsToInputs(FULL_DUPLEX_MIC_CONSTRAINTS);
   const tuning = getFullDuplexPlaybackTuning();
@@ -4271,6 +4296,10 @@ function applyScenarioPlaybackProfile(profile = {}) {
   if (profile.format) dom.playbackFormatInput.value = profile.format;
   if (profile.sample_rate || profile.sampleRate) dom.playbackSampleRateInput.value = String(profile.sample_rate || profile.sampleRate);
   if (profile.frame_duration || profile.frameDuration) dom.playbackFrameDurationInput.value = String(profile.frame_duration || profile.frameDuration);
+  if (profile.delivery_mode || profile.deliveryMode) dom.playbackDeliveryModeInput.value = String(profile.delivery_mode || profile.deliveryMode);
+  if (profile.music_delivery_mode || profile.musicDeliveryMode) {
+    dom.playbackMusicDeliveryModeInput.value = String(profile.music_delivery_mode || profile.musicDeliveryMode);
+  }
   state.activePlaybackProfile = getDraftPlaybackProfile();
   updateHelloPreview();
   refreshSelectControls();
@@ -5176,6 +5205,14 @@ function handleDownlinkAudioEvent(event) {
     if (applyPlaybackProfileFromHello(event.payload)) {
       updateClientPanelState({ valid: true, stale: false, text: dom.helloValidity?.textContent || "Hello 合法" });
     }
+    downlinkAudioPlayer.handleConnectionHello();
+    return;
+  }
+  if (event.direction === "server" && (
+    event.payload?.type === "playmusic" ||
+    event.payload?.type === "playwhitenoise"
+  )) {
+    downlinkAudioPlayer.handleMediaControl(event.payload);
     return;
   }
   if (event.direction === "server" && event.payload?.type === "tts") {
@@ -6036,11 +6073,15 @@ function ensureActiveAudioProfile() {
 }
 
 function getDraftPlaybackProfile() {
-  return getProfileFromInputs({
-    format: dom.playbackFormatInput.value,
-    sampleRate: dom.playbackSampleRateInput.value,
-    frameDuration: dom.playbackFrameDurationInput.value
-  });
+  return {
+    ...getProfileFromInputs({
+      format: dom.playbackFormatInput.value,
+      sampleRate: dom.playbackSampleRateInput.value,
+      frameDuration: dom.playbackFrameDurationInput.value
+    }),
+    deliveryMode: dom.playbackDeliveryModeInput.value === "burst" ? "burst" : "paced",
+    musicDeliveryMode: dom.playbackMusicDeliveryModeInput.value === "windowed_burst" ? "windowed_burst" : "paced"
+  };
 }
 
 function ensureActivePlaybackProfile() {
@@ -6051,11 +6092,15 @@ function applyPlaybackProfileFromHello(payload = {}) {
   const params = payload.playback_audio_params || payload.audio_params;
   if (!params) return false;
   try {
-    state.activePlaybackProfile = getProfileFromInputs({
-      format: params.format || state.activePlaybackProfile?.format || dom.playbackFormatInput.value,
-      sampleRate: params.sample_rate || state.activePlaybackProfile?.sampleRate || dom.playbackSampleRateInput.value,
-      frameDuration: params.frame_duration || state.activePlaybackProfile?.frameDuration || dom.playbackFrameDurationInput.value
-    });
+    state.activePlaybackProfile = {
+      ...getProfileFromInputs({
+        format: params.format || state.activePlaybackProfile?.format || dom.playbackFormatInput.value,
+        sampleRate: params.sample_rate || state.activePlaybackProfile?.sampleRate || dom.playbackSampleRateInput.value,
+        frameDuration: params.frame_duration || state.activePlaybackProfile?.frameDuration || dom.playbackFrameDurationInput.value
+      }),
+      deliveryMode: params.delivery_mode === "burst" ? "burst" : "paced",
+      musicDeliveryMode: params.music_delivery_mode === "windowed_burst" ? "windowed_burst" : "paced"
+    };
     return true;
   } catch {
     // Keep the locally negotiated playback profile if the server sends a partial or legacy hello.
@@ -6064,7 +6109,11 @@ function applyPlaybackProfileFromHello(payload = {}) {
 }
 
 function profilesEqual(a, b) {
-  return a.format === b.format && a.sampleRate === b.sampleRate && a.frameDuration === b.frameDuration;
+  return a.format === b.format &&
+    a.sampleRate === b.sampleRate &&
+    a.frameDuration === b.frameDuration &&
+    (a.deliveryMode || "paced") === (b.deliveryMode || "paced") &&
+    (a.musicDeliveryMode || "paced") === (b.musicDeliveryMode || "paced");
 }
 
 function saveState() {
@@ -6088,6 +6137,8 @@ function saveState() {
       playbackFormat: dom.playbackFormatInput?.value,
       playbackSampleRate: dom.playbackSampleRateInput?.value,
       playbackFrameDuration: dom.playbackFrameDurationInput?.value,
+      playbackDeliveryMode: dom.playbackDeliveryModeInput?.value,
+      playbackMusicDeliveryMode: dom.playbackMusicDeliveryModeInput?.value,
       micEchoCancellation: dom.micEchoCancellationInput?.checked !== false,
       micNoiseSuppression: Boolean(dom.micNoiseSuppressionInput?.checked),
       micAutoGainControl: Boolean(dom.micAutoGainControlInput?.checked),
@@ -6162,6 +6213,10 @@ function restoreState() {
       dom.playbackFormatInput.value = saved.audio.playbackFormat || saved.audio.format || "opus";
       dom.playbackSampleRateInput.value = saved.audio.playbackSampleRate || saved.audio.sampleRate || "24000";
       dom.playbackFrameDurationInput.value = saved.audio.playbackFrameDuration || saved.audio.frameDuration || "60";
+      dom.playbackDeliveryModeInput.value = saved.audio.playbackDeliveryMode === "burst" ? "burst" : "paced";
+      dom.playbackMusicDeliveryModeInput.value = saved.audio.playbackMusicDeliveryMode === "windowed_burst"
+        ? "windowed_burst"
+        : "paced";
       dom.micEchoCancellationInput.checked = saved.audio.micEchoCancellation !== false;
       dom.micNoiseSuppressionInput.checked = Boolean(saved.audio.micNoiseSuppression);
       dom.micAutoGainControlInput.checked = Boolean(saved.audio.micAutoGainControl);
@@ -6308,6 +6363,7 @@ function getProtectedHelloPaths(hello) {
     paths.add("playback_audio_params.sample_rate");
     paths.add("playback_audio_params.channels");
     paths.add("playback_audio_params.frame_duration");
+    paths.add("playback_audio_params.delivery_mode");
   }
   if (dom.helloFeaturesToggle.checked) {
     for (const path of flattenObjectPaths(parseJsonObject(dom.helloFeaturesInput.value, "features"), "features")) paths.add(path);

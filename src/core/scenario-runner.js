@@ -108,6 +108,9 @@ export class ScenarioRunner {
         } else if (step.action === "wait") {
           await sleep(step.timeout_ms || step.ms || 500);
           this.markLastStep(steps, "pass");
+        } else if (step.action === "drain_ws") {
+          const result = await this.waitForServerQuiet(step);
+          this.markLastStep(steps, "pass", `${result.observedEvents} server events`);
         } else if (step.action === "set_audio_profile") {
           this.tools.setAudioProfile?.(step.profile || step);
           this.markLastStep(steps, "pass", profileNote(step.profile || step));
@@ -126,6 +129,10 @@ export class ScenarioRunner {
         } else if (step.action === "unlock_playback") {
           if (!this.tools.unlockPlayback) throw new Error("unlock_playback tool is unavailable");
           await this.tools.unlockPlayback();
+          this.markLastStep(steps, "pass");
+        } else if (step.action === "reset_playback_stats") {
+          if (!this.tools.resetPlaybackStats) throw new Error("reset_playback_stats tool is unavailable");
+          this.tools.resetPlaybackStats();
           this.markLastStep(steps, "pass");
         } else if (step.action === "start_mic") {
           if (!this.tools.startMic) throw new Error("start_mic tool is unavailable");
@@ -229,11 +236,14 @@ export class ScenarioRunner {
           this.markLastStep(steps, "pass", `${event.bytes || 0} bytes`);
         } else if (step.action === "mark_binary_cadence") {
           if (!this.store.markBinaryMetricsStart) throw new Error("binary cadence marker is unavailable");
-          this.store.markBinaryMetricsStart();
+          this.store.markBinaryMetricsStart(step);
           this.markLastStep(steps, "pass");
         } else if (step.action === "expect_binary_cadence") {
           const stats = await this.expectBinaryCadence(step);
           this.markLastStep(steps, "pass", binaryCadenceNote(stats));
+        } else if (step.action === "expect_windowed_binary_cadence") {
+          const stats = await this.expectWindowedBinaryCadence(step);
+          this.markLastStep(steps, "pass", windowedBinaryCadenceNote(stats));
         } else if (step.action === "expect_playback_stats") {
           const stats = await this.expectPlaybackStats(step);
           this.markLastStep(steps, "pass", playbackStatsNote(stats));
@@ -353,6 +363,53 @@ export class ScenarioRunner {
         error: error.message
       };
     }
+  }
+
+  waitForServerQuiet(step = {}) {
+    const quietValue = Number(step.quiet_ms || step.quietMs || 1200);
+    const quietMs = Math.max(100, Number.isFinite(quietValue) ? quietValue : 1200);
+    const minWaitValue = Number(step.min_wait_ms || step.minWaitMs || quietMs);
+    const minWaitMs = Math.max(quietMs, Number.isFinite(minWaitValue) ? minWaitValue : quietMs);
+    const timeoutValue = Number(step.timeout_ms || step.timeoutMs || 15000);
+    const timeoutMs = Math.max(minWaitMs + quietMs, Number.isFinite(timeoutValue) ? timeoutValue : 15000);
+    return new Promise((resolve, reject) => {
+      const startedAt = performance.now();
+      let quietTimer = null;
+      let timeoutTimer = null;
+      let observedEvents = 0;
+      let settled = false;
+
+      const cleanup = () => {
+        if (quietTimer !== null) window.clearTimeout(quietTimer);
+        if (timeoutTimer !== null) window.clearTimeout(timeoutTimer);
+        unsubscribe();
+      };
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ observedEvents, quietMs, minWaitMs });
+      };
+      const armQuietTimer = () => {
+        if (quietTimer !== null) window.clearTimeout(quietTimer);
+        const elapsedMs = performance.now() - startedAt;
+        const remainingMinWaitMs = Math.max(0, minWaitMs - elapsedMs);
+        quietTimer = window.setTimeout(finish, Math.max(quietMs, remainingMinWaitMs));
+      };
+      const unsubscribe = this.store.subscribe((event) => {
+        if (!event || event.direction !== "server") return;
+        observedEvents += 1;
+        armQuietTimer();
+      });
+
+      timeoutTimer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`server did not become quiet within ${timeoutMs}ms`));
+      }, timeoutMs);
+      armQuietTimer();
+    });
   }
 
   expectNoEvent(step) {
@@ -576,7 +633,9 @@ export class ScenarioRunner {
     let lastError = "";
     let lastStats = null;
     do {
-      lastStats = this.tools.getPlaybackStats() || {};
+      lastStats = this.tools.getPlaybackStats({
+        scope: step.stats_scope || step.scope || "global"
+      }) || {};
       lastError = playbackStatsMismatch(lastStats, step);
       if (!lastError) return lastStats;
       await sleep(intervalMs);
@@ -596,13 +655,37 @@ export class ScenarioRunner {
     do {
       lastStats = this.store.binaryCadence({
         targetFrameMs: step.frame_duration_ms || step.target_frame_ms,
-        burstThresholdMs: step.burst_threshold_ms
+        burstThresholdMs: step.burst_threshold_ms,
+        ttsType: step.tts_type
       });
       lastError = binaryCadenceMismatch(lastStats, step);
       if (!lastError) return lastStats;
       await sleep(intervalMs);
     } while (performance.now() < deadline);
     throw new Error(lastError || "binary cadence expectation failed");
+  }
+
+  async expectWindowedBinaryCadence(step = {}) {
+    if (!this.store.windowedBinaryCadence) {
+      throw new Error("windowed binary cadence stats are unavailable");
+    }
+    const timeoutMs = step.timeout_ms || 5000;
+    const intervalMs = step.interval_ms || 120;
+    const deadline = performance.now() + timeoutMs;
+    let lastError = "";
+    let lastStats = null;
+    do {
+      lastStats = this.store.windowedBinaryCadence({
+        targetFrameMs: step.frame_duration_ms || step.target_frame_ms,
+        burstThresholdMs: step.burst_threshold_ms,
+        windowGapThresholdMs: step.window_gap_threshold_ms || step.window_gap_ms,
+        ttsType: step.tts_type
+      });
+      lastError = windowedBinaryCadenceMismatch(lastStats, step);
+      if (!lastError) return lastStats;
+      await sleep(intervalMs);
+    } while (performance.now() < deadline);
+    throw new Error(lastError || "windowed binary cadence expectation failed");
   }
 
   async expectPlaybackQuality(step = {}) {
@@ -615,7 +698,9 @@ export class ScenarioRunner {
     let lastError = "";
     let lastStats = null;
     do {
-      lastStats = this.tools.getPlaybackStats() || {};
+      lastStats = this.tools.getPlaybackStats({
+        scope: step.stats_scope || step.scope || "global"
+      }) || {};
       lastError = playbackStatsMismatch(lastStats, step) || playbackQualityMismatch(lastStats, step);
       if (!lastError) return lastStats;
       await sleep(intervalMs);
@@ -803,7 +888,13 @@ function setPath(target, path, value) {
 }
 
 function profileNote(profile = {}) {
-  return [profile.format, profile.sample_rate || profile.sampleRate, profile.frame_duration || profile.frameDuration].filter(Boolean).join("/");
+  return [
+    profile.format,
+    profile.sample_rate || profile.sampleRate,
+    profile.frame_duration || profile.frameDuration,
+    profile.delivery_mode || profile.deliveryMode,
+    profile.music_delivery_mode || profile.musicDeliveryMode
+  ].filter(Boolean).join("/");
 }
 
 function micConstraintsNote(constraints = {}) {
@@ -827,11 +918,23 @@ function playbackTuningNote(tuning = {}) {
 }
 
 function playbackStatsNote(stats = {}) {
-  return `recv ${stats.receivedFrames || 0}, play ${stats.playedFrames || 0}, drop ${stats.droppedFrames || 0}, midUF ${stats.midSentenceUnderflowCount || 0}`;
+  return [
+    `recv/decode/play ${stats.receivedFrames || 0}/${stats.decodedFrames || 0}/${stats.playedFrames || 0}`,
+    `drop ${stats.droppedFrames || 0}`,
+    `pendingMax ${stats.pendingMsMax || 0}ms`,
+    `leadMax ${stats.scheduledLeadMsMax || 0}ms`,
+    `cap ${stats.capacityExceededCount || 0}`,
+    `midUF ${stats.midSentenceUnderflowCount || 0}`
+  ].join(", ");
 }
 
 function binaryCadenceNote(stats = {}) {
-  return `frames ${stats.receivedFrames || 0}, p50 ${stats.binaryFrameIntervalP50Ms ?? "-"}ms, burst ${stats.binaryBurstCount || 0}, tail ${stats.tailToSentenceEndMs ?? "-"}ms`;
+  return `frames ${stats.receivedFrames || 0}/${stats.receivedBytes || 0}B, span ${stats.binarySpanMs ?? "-"}ms, p50 ${stats.binaryFrameIntervalP50Ms ?? "-"}ms, burst ${stats.binaryBurstCount || 0}, tail ${stats.tailToSentenceEndMs ?? "-"}ms`;
+}
+
+function windowedBinaryCadenceNote(stats = {}) {
+  const frames = (stats.windows || []).map((window) => window.receivedFrames).join("/");
+  return `frames ${stats.receivedFrames || 0}/${stats.receivedBytes || 0}B, windows ${stats.windowCount || 0} [${frames}], post-stop ${stats.postTtsStopBinary || 0}`;
 }
 
 function connectionUrlForStep(baseUrl, step = {}, params = {}) {
@@ -861,7 +964,7 @@ function playbackQualityNote(stats = {}) {
   ].filter(Boolean).join(", ");
 }
 
-function playbackStatsMismatch(stats = {}, step = {}) {
+export function playbackStatsMismatch(stats = {}, step = {}) {
   const expectedCodec = step.expected_codec || step.codec;
   if (expectedCodec && stats.codec !== expectedCodec) {
     return `playback codec mismatch: ${stats.codec || "-"} != ${expectedCodec}`;
@@ -869,6 +972,26 @@ function playbackStatsMismatch(stats = {}, step = {}) {
   const expectedStatus = step.expected_status || step.status;
   if (expectedStatus && stats.status !== expectedStatus) {
     return `playback status mismatch: ${stats.status || "-"} != ${expectedStatus}`;
+  }
+  const expectedDeliveryMode = step.expected_delivery_mode || step.delivery_mode;
+  if (expectedDeliveryMode && stats.deliveryMode !== expectedDeliveryMode) {
+    return `playback delivery mode mismatch: ${stats.deliveryMode || "-"} != ${expectedDeliveryMode}`;
+  }
+  const expectedMusicDeliveryMode = step.expected_music_delivery_mode || step.music_delivery_mode;
+  if (expectedMusicDeliveryMode && stats.musicDeliveryMode !== expectedMusicDeliveryMode) {
+    return `playback music delivery mode mismatch: ${stats.musicDeliveryMode || "-"} != ${expectedMusicDeliveryMode}`;
+  }
+  const expectedEffectiveDeliveryMode = step.expected_effective_delivery_mode || step.effective_delivery_mode;
+  if (expectedEffectiveDeliveryMode && stats.effectiveDeliveryMode !== expectedEffectiveDeliveryMode) {
+    return `playback effective delivery mode mismatch: ${stats.effectiveDeliveryMode || "-"} != ${expectedEffectiveDeliveryMode}`;
+  }
+  const expectedTtsType = step.expected_tts_type || step.tts_type;
+  if (expectedTtsType && stats.ttsType !== expectedTtsType) {
+    return `playback tts type mismatch: ${stats.ttsType || "-"} != ${expectedTtsType}`;
+  }
+  const expectedMediaType = step.expected_media_type || step.media_type;
+  if (expectedMediaType && stats.mediaType !== expectedMediaType) {
+    return `playback media type mismatch: ${stats.mediaType || "-"} != ${expectedMediaType}`;
   }
   if (step.mic_active !== undefined && Boolean(stats.micActive) !== Boolean(step.mic_active)) {
     return `playback mic state mismatch: ${Boolean(stats.micActive)} != ${Boolean(step.mic_active)}`;
@@ -889,7 +1012,10 @@ function playbackStatsMismatch(stats = {}, step = {}) {
     ["underflowCount", "max_underflow"],
     ["midSentenceUnderflowCount", "max_mid_sentence_underflow"],
     ["decodeMaxMs", "max_decode_ms"],
-    ["queueDelayMs", "max_queue_ms"]
+    ["queueDelayMs", "max_queue_ms"],
+    ["decodeErrors", "max_decode_errors"],
+    ["profileMismatchCount", "max_profile_mismatch"],
+    ["capacityExceededCount", "max_capacity_exceeded"]
   ];
   for (const [statKey, stepKey] of maximums) {
     const expected = numericStepValue(step, stepKey);
@@ -897,10 +1023,25 @@ function playbackStatsMismatch(stats = {}, step = {}) {
       return `${statKey} too high: ${stats[statKey] || 0} > ${expected}`;
     }
   }
+  if (step.decoded_equals_received && Number(stats.decodedFrames || 0) !== Number(stats.receivedFrames || 0)) {
+    return `decodedFrames mismatch: ${stats.decodedFrames || 0} != receivedFrames ${stats.receivedFrames || 0}`;
+  }
+  if (step.played_equals_received && Number(stats.playedFrames || 0) !== Number(stats.receivedFrames || 0)) {
+    return `playedFrames mismatch: ${stats.playedFrames || 0} != receivedFrames ${stats.receivedFrames || 0}`;
+  }
+  if (step.pending_empty && Number(stats.pendingFrameCount || 0) !== 0) {
+    return `pending frames not empty: ${stats.pendingFrameCount || 0}`;
+  }
+  if (step.scheduled_empty && Number(stats.scheduledSourceCount || 0) !== 0) {
+    return `scheduled sources not empty: ${stats.scheduledSourceCount || 0}`;
+  }
   return "";
 }
 
-function binaryCadenceMismatch(stats = {}, step = {}) {
+export function binaryCadenceMismatch(stats = {}, step = {}) {
+  if (step.require_complete_metrics && stats.metricsTruncated) {
+    return "binary metrics were truncated";
+  }
   const minimumFrames = numericStepValue(step, "min_frames");
   if (minimumFrames !== null && Number(stats.receivedFrames || 0) < minimumFrames) {
     return `binary frames too low: ${stats.receivedFrames || 0} < ${minimumFrames}`;
@@ -917,6 +1058,23 @@ function binaryCadenceMismatch(stats = {}, step = {}) {
   if (maxBurst !== null && Number(stats.binaryBurstCount || 0) > maxBurst) {
     return `binary burst count too high: ${stats.binaryBurstCount || 0} > ${maxBurst}`;
   }
+  const minBurst = numericStepValue(step, "min_burst_count");
+  if (minBurst !== null && Number(stats.binaryBurstCount || 0) < minBurst) {
+    return `binary burst count too low: ${stats.binaryBurstCount || 0} < ${minBurst}`;
+  }
+  const maxSpan = numericStepValue(step, "max_span_ms");
+  if (maxSpan !== null && Number(stats.binarySpanMs || 0) > maxSpan) {
+    return `binary span too high: ${stats.binarySpanMs || 0} > ${maxSpan}`;
+  }
+  const minTail = numericStepValue(step, "min_tail_to_sentence_end_ms");
+  if (minTail !== null) {
+    if (stats.tailToSentenceEndMs === null || stats.tailToSentenceEndMs === undefined) {
+      return "tail_to_sentence_end_ms is unavailable";
+    }
+    if (Number(stats.tailToSentenceEndMs) < minTail) {
+      return `tail_to_sentence_end_ms too low: ${stats.tailToSentenceEndMs} < ${minTail}`;
+    }
+  }
   const maxTail = numericStepValue(step, "max_tail_to_sentence_end_ms");
   if (maxTail !== null) {
     if (stats.tailToSentenceEndMs === null || stats.tailToSentenceEndMs === undefined) {
@@ -925,6 +1083,69 @@ function binaryCadenceMismatch(stats = {}, step = {}) {
     if (Number(stats.tailToSentenceEndMs) > maxTail) {
       return `tail_to_sentence_end_ms too high: ${stats.tailToSentenceEndMs} > ${maxTail}`;
     }
+  }
+  const maxPostStop = numericStepValue(step, "max_post_tts_stop_binary");
+  if (maxPostStop !== null && Number(stats.postTtsStopBinary || 0) > maxPostStop) {
+    return `post-stop binary frames too high: ${stats.postTtsStopBinary || 0} > ${maxPostStop}`;
+  }
+  return "";
+}
+
+export function windowedBinaryCadenceMismatch(stats = {}, step = {}) {
+  if (step.require_complete_metrics !== false && stats.metricsTruncated) {
+    return "windowed binary metrics were truncated";
+  }
+  const minimumFrames = numericStepValue(step, "min_frames");
+  if (minimumFrames !== null && Number(stats.receivedFrames || 0) < minimumFrames) {
+    return `windowed binary frames too low: ${stats.receivedFrames || 0} < ${minimumFrames}`;
+  }
+  const minimumWindows = firstNumericStepValue(step, ["min_window_count", "min_windows"]);
+  if (minimumWindows !== null && Number(stats.windowCount || 0) < minimumWindows) {
+    return `window count too low: ${stats.windowCount || 0} < ${minimumWindows}; frames=${JSON.stringify(stats.windowFrameCounts || [])}; gaps=${JSON.stringify(stats.refillGapsMs || [])}`;
+  }
+  const windows = Array.isArray(stats.windows) ? stats.windows : [];
+  if (!windows.length) return "windowed binary windows are unavailable";
+  const initialMin = firstNumericStepValue(step, ["min_initial_window_frames", "initial_window_min_frames"]);
+  const initialMax = firstNumericStepValue(step, ["max_initial_window_frames", "initial_window_max_frames"]);
+  if (initialMin !== null && Number(windows[0].receivedFrames || 0) < initialMin) {
+    return `initial window frames too low: ${windows[0].receivedFrames || 0} < ${initialMin}`;
+  }
+  if (initialMax !== null && Number(windows[0].receivedFrames || 0) > initialMax) {
+    return `initial window frames too high: ${windows[0].receivedFrames || 0} > ${initialMax}`;
+  }
+  const refillMin = firstNumericStepValue(step, ["min_refill_window_frames", "refill_window_min_frames"]);
+  const refillMax = firstNumericStepValue(step, ["max_refill_window_frames", "refill_window_max_frames"]);
+  for (let index = 1; index < windows.length; index += 1) {
+    const frames = Number(windows[index].receivedFrames || 0);
+    const isTail = index === windows.length - 1;
+    if (refillMax !== null && frames > refillMax) {
+      return `refill window ${index} frames too high: ${frames} > ${refillMax}`;
+    }
+    if (!isTail && refillMin !== null && frames < refillMin) {
+      return `refill window ${index} frames too low: ${frames} < ${refillMin}`;
+    }
+    if (isTail && frames < 1) {
+      return `tail window ${index} is empty`;
+    }
+    const gap = Number(windows[index].gapFromPreviousMs);
+    const minGap = numericStepValue(step, "min_refill_gap_ms");
+    const maxGap = numericStepValue(step, "max_refill_gap_ms");
+    if (minGap !== null && gap < minGap) {
+      return `refill window ${index} gap too low: ${gap} < ${minGap}`;
+    }
+    if (maxGap !== null && gap > maxGap) {
+      return `refill window ${index} gap too high: ${gap} > ${maxGap}`;
+    }
+  }
+  const maxPostStop = numericStepValue(step, "max_post_tts_stop_binary");
+  if (maxPostStop !== null && Number(stats.postTtsStopBinary || 0) > maxPostStop) {
+    return `post-stop binary frames too high: ${stats.postTtsStopBinary || 0} > ${maxPostStop}`;
+  }
+  if (step.require_target_lifecycle && !stats.targetLifecycleStarted) {
+    return "target TTS lifecycle did not start";
+  }
+  if (step.require_target_stop && !stats.targetLifecycleStopped) {
+    return "target TTS lifecycle did not stop";
   }
   return "";
 }
@@ -954,6 +1175,14 @@ function numericStepValue(step, key) {
   if (!Object.prototype.hasOwnProperty.call(step, key)) return null;
   const value = Number(step[key]);
   return Number.isFinite(value) ? value : null;
+}
+
+function firstNumericStepValue(step, keys) {
+  for (const key of keys) {
+    const value = numericStepValue(step, key);
+    if (value !== null) return value;
+  }
+  return null;
 }
 
 function formatPercent(value) {

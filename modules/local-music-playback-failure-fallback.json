@@ -1,0 +1,284 @@
+{
+  "id": "local-music-playback-failure-fallback",
+  "name": "本地音乐播放失败兜底",
+  "area": "音频链路",
+  "version": "1.0.0",
+  "description": "在显式临时 fixture 根目录中验证歌曲命中后的文件消失、损坏、用户打断、成功播放和白噪声隔离；故障只通过本地/private dev API 操作临时副本。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "module.local-music-playback-failure-fallback-file-disappears",
+      "label": "音乐 · 提示语后文件消失",
+      "description": "命中临时歌曲并开始提示语后，将临时副本移出播放路径；验收 playmusic 后清理音乐态、只播一次执行失败兜底、无陈旧音乐帧且连接可继续下一轮。",
+      "precondition": "服务在临时工作目录启动；Nacos 已关闭；ws_lab_fault_hooks.enabled=true；PATCHX_WS_LAB_MUSIC_FIXTURE_ROOT 指向临时 music 目录；存在 01-WSLab音乐失败验收.mp3。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "restore", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200,
+          "expect_json": { "code": 200, "data.operation": "restore" }
+        },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app", "unlocked_efunc_list": [116] } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "drain_ws", "quiet_ms": 300, "timeout_ms": 5000 },
+        { "action": "send_text", "text": "请播放歌曲WSLab音乐失败验收" },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload": { "tts_type": "text" },
+          "payload_text_contains": "WSLab音乐失败验收",
+          "timeout_ms": 70000
+        },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "move_aside", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200,
+          "expect_json": { "code": 200, "data.operation": "move_aside" }
+        },
+        { "action": "wait_ws", "type": "playmusic", "payload": { "tts_type": "music", "state": "start" }, "timeout_ms": 90000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "payload": { "tts_type": "music" }, "timeout_ms": 15000 },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload": { "tts_type": "text" },
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 70000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "stop",
+          "payload": { "tts_type": "text" },
+          "timeout_ms": 90000
+        },
+        {
+          "action": "expect_no_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 1500
+        },
+        { "action": "expect_no_ws", "kind": "binary", "timeout_ms": 1500 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "local_music|playback_failure",
+            "reason=music_prepare_failed",
+            "fallback_attempted=true",
+            "fallback_enqueued=true",
+            "media_playback|clear reason=music_playback_failed"
+          ],
+          "timeout_ms": 60000
+        },
+        { "action": "send_text", "text": "请用一句话告诉我你还在。" },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload": { "tts_type": "text" }, "timeout_ms": 70000 },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "restore", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200
+        },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.local-music-playback-failure-fallback-corrupt-audio",
+      "label": "音乐 · 提示语后音频损坏",
+      "description": "命中临时歌曲并开始提示语后，用非空无效内容替换临时 MP3；验收预检查仍通过、解码失败后只播一次兜底。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "restore", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200
+        },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app", "unlocked_efunc_list": [116] } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请播放歌曲WSLab音乐失败验收" },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload": { "tts_type": "text" },
+          "payload_text_contains": "WSLab音乐失败验收",
+          "timeout_ms": 70000
+        },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "corrupt", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200,
+          "expect_json": { "data.operation": "corrupt" }
+        },
+        { "action": "wait_ws", "type": "playmusic", "payload": { "tts_type": "music", "state": "start" }, "timeout_ms": 90000 },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload": { "tts_type": "text" },
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 70000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        {
+          "action": "expect_no_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 1500
+        },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "local_music|playback_failure",
+            "reason=music_prepare_failed",
+            "fallback_enqueued=true"
+          ],
+          "timeout_ms": 60000
+        },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "restore", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200
+        },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.local-music-playback-failure-fallback-user-interrupt",
+      "label": "音乐 · 用户打断不兜底",
+      "description": "提示语阶段由用户主动打断，验收 pending/attempt 被取消，不发送 playmusic，也不播执行失败兜底。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "restore", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200
+        },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app", "unlocked_efunc_list": [116] } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请播放歌曲WSLab音乐失败验收" },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload": { "tts_type": "text" },
+          "timeout_ms": 70000
+        },
+        { "action": "send_json", "payload": { "type": "interrupt", "reason": "user_speech" } },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "interrupt", "timeout_ms": 12000 },
+        { "action": "expect_no_ws", "type": "playmusic", "timeout_ms": 2500 },
+        {
+          "action": "expect_no_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 2500
+        },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "local_music|playback_failure",
+            "disposition=canceled",
+            "fallback_attempted=false"
+          ],
+          "timeout_ms": 30000
+        },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.local-music-playback-failure-fallback-success-regression",
+      "label": "音乐 · 成功播放不兜底",
+      "description": "恢复临时歌曲后完整播放，验收首帧、自然结束和 active media 清理，且不出现失败兜底。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/music-fixture",
+          "body": { "operation": "restore", "relative_path": "01-WSLab音乐失败验收.mp3" },
+          "expect_status": 200
+        },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app", "unlocked_efunc_list": [116] } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请播放歌曲WSLab音乐失败验收" },
+        { "action": "wait_ws", "type": "playmusic", "payload": { "tts_type": "music", "state": "start" }, "timeout_ms": 90000 },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "payload": { "tts_type": "music" }, "timeout_ms": 15000 },
+        { "action": "expect_binary", "timeout_ms": 15000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "payload": { "tts_type": "music" }, "timeout_ms": 120000 },
+        {
+          "action": "expect_no_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 1500
+        },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "media_playback|clear reason=music_complete"
+          ],
+          "timeout_ms": 30000
+        },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.local-music-playback-failure-fallback-white-noise-isolation",
+      "label": "白噪声 · 不使用唱歌失败文案",
+      "description": "播放白噪声并主动打断，验证相同 tts_type=music 的非歌曲媒体不会进入本地唱歌 failure attempt。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app", "unlocked_efunc_list": [116] } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "请播放白噪声耳部按摩" },
+        { "action": "wait_ws", "type": "playwhitenoise", "timeout_ms": 60000 },
+        { "action": "wait_ws", "type": "tts", "state": "start", "payload": { "tts_type": "music" }, "timeout_ms": 30000 },
+        { "action": "expect_binary", "timeout_ms": 15000 },
+        { "action": "send_json", "payload": { "type": "interrupt", "reason": "user_speech" } },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "interrupt", "payload": { "tts_type": "music" }, "timeout_ms": 12000 },
+        {
+          "action": "expect_no_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_contains": "没能唱出来",
+          "timeout_ms": 2000
+        },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    }
+  ]
+}

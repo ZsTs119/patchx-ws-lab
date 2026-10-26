@@ -14,6 +14,12 @@ WS Lab 是一个纯静态前端包，不需要前端构建链。部署时只需�
 
 默认界面是登录后的纯净对话模式：顶部展示环境、身份、声音状态和连接按钮；中间展示客户端输入和服务端回复。内部人员可以进入完整调试台；外部测试人员只看到绑定语言环境的极简对话页。
 
+## CTYun 单客户业务验收
+
+模块 `CTYun 真实业务单客户验收` 提供五个场景：单轮对话、三轮上下文、L1 函数协议探针、L0/L1/L2 三路投机、打断后同身份重连。运行前必须先用 `/api/v1/llm-levels` runtime API 把相应 level 切到 `ctyun`；三路投机场景要求通过一次 batch `PUT /api/v1/llm-levels` 原子切换 L0/L1/L2。
+
+场景会在 hello 后使用 `drain_ws` 等待开机、恢复或主动问候链路安静，并保留至少 5 秒的排空窗口，再发送测量文本；普通对话只以带正文的 `tts.sentence_start`、二进制音频和最终 `tts.stop` 判定完成，不把 `type=llm` emotion 控制消息当成模型正文。该模块是单客户功能验收，不用于多连接并发压测。独立 CLI `scripts/ws_business_loadtest` 用于可复现的业务负载与延迟报告；其客户端业务 achieved RPM 不等同于供应商上游 RPM。
+
 ## 快速开始
 
 在主仓库内本地使用时，先启动 PatchX AI Server：
@@ -239,6 +245,7 @@ GitHub Pages 是纯静态 HTTPS 页面，适合预览仓库文件，不承载同
 | 小精灵英语测试环境 | `wss://ws-lab.patch-x.cn/env/en/ws` | `https://ws-lab.patch-x.cn/env/en/api/v1/dev/ws-lab` |
 | 小精灵泰国测试环境 | `wss://ws-lab.patch-x.cn/env/th/ws` | `https://ws-lab.patch-x.cn/env/th/api/v1/dev/ws-lab` |
 | 小精灵越南测试环境 | `wss://ws-lab.patch-x.cn/env/vi/ws` | `https://ws-lab.patch-x.cn/env/vi/api/v1/dev/ws-lab` |
+| 小精灵巴西测试环境 | `wss://ws-lab.patch-x.cn/env/br/ws` | `https://ws-lab.patch-x.cn/env/br/api/v1/dev/ws-lab` |
 
 也可以通过 URL 参数直接指定：
 
@@ -270,6 +277,9 @@ https://ws-lab.internal.example.com/?ws=wss%3A%2F%2Fai.example.com%2Fws&rest=htt
 | 小精灵英语测试环境 | `199.223.236.153:7001` | `199.223.236.153:7101` |
 | 小精灵泰国测试环境 | `199.223.236.153:7003` | `199.223.236.153:7103` |
 | 小精灵越南测试环境 | `199.223.236.153:7004` | `199.223.236.153:7104` |
+| 小精灵巴西测试环境 | `199.223.236.153:7005` | `199.223.236.153:7105` |
+
+巴西测试环境使用 `/env/br/`，WS upstream 为 `199.223.236.153:7005`，Dev REST upstream 为 `199.223.236.153:7105`；上线时需同步添加 Caddy 的 WS、REST 代理规则。
 
 越南测试环境使用 `/env/vi/`，WS upstream 为 `199.223.236.153:7004`，Dev REST upstream 为 `199.223.236.153:7104`；与国内 `/env/test-7004/` 是两个独立环境。上线时需一并添加 Caddy 的 WS、REST 代理规则。
 
@@ -385,6 +395,8 @@ https://ws-lab.internal.example.com/?ws=wss%3A%2F%2Fai.example.com%2Fws&rest=htt
 - `module.music-assets-multi-manifest-source-key-not-routing`：受控测试中把 prefix=02 的验收歌曲维护在 source 01，确认 source key 不会覆盖 item 的人格字段。
 
 健康场景只读日志，不会写 Nacos；运行前应由运维完成六个 Data ID 发布并用 `mode=multi` 重启服务。105/115/116 完整版本回归继续配合 `hardware-unlock-efunc` 模块执行。
+
+本地缓存歌曲的窗口化下发使用 `music-windowed-burst-delivery` 模块验收，包含同歌 paced 完整基线、windowed burst 自然排空、窗口等待中断、白噪声保持 paced 和文本 burst 回归五个 strict 场景。窗口统计使用独立的 music lifecycle aggregate，不受提示语或 UI 仅保留 500 条事件的限制；本地验收需关闭 Nacos，并确认 legacy 音乐目录和白噪声能力可用。
 
 ## 模块和场景扩展
 

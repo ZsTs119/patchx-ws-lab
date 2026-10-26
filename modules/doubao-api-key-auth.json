@@ -1,0 +1,52 @@
+{
+  "id": "doubao-api-key-auth",
+  "name": "Doubao API Key 鉴权",
+  "area": "音频",
+  "version": "1.0.0",
+  "description": "验证 Doubao ASR 与双向流式 TTS 在配置 api_key 后优先使用新版 X-Api-Key 鉴权；旧版字段共存时不阻断，只以日志提示。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "module.doubao-api-key-auth-asr-tts",
+      "label": "Doubao ASR/TTS · API Key 鉴权闭环",
+      "description": "使用服务端 Doubao TTS 生成短语音并上行给 ASR，要求完成 STT、模型回复和 TTS 下发，同时检查 ASR/TTS 均记录 auth_mode=api_key。",
+      "precondition": "本地或测试环境 Nacos 关闭；ASR.DoubaoASR.api_key 与 TTS.DoubaoTTSBidirectional.api_key 已配置；TTS resource_id 与 voice 匹配：公共 1.0 音色使用 seed-tts-1.0，复刻 1.0 音色使用 seed-icl-1.0。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "set_audio_profile", "profile": { "format": "pcm", "sample_rate": 24000, "frame_duration": 60 } },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        {
+          "action": "stream_tts",
+          "text": "你好，这是豆包新版鉴权验收。",
+          "duration_ms": 1400,
+          "trailing_silence_ms": 800,
+          "require_speech": true,
+          "min_outbound_binary": 8,
+          "expect_during": [
+            { "type": "stt", "timeout_ms": 30000 },
+            { "type": "tts", "state": "sentence_start", "timeout_ms": 90000 },
+            { "kind": "binary", "direction": "server", "timeout_ms": 45000 }
+          ]
+        },
+        { "action": "log_summary", "min_milestone": "asr" },
+        {
+          "action": "log_expect",
+          "scope": "global",
+          "keywords": [
+            "doubao_asr: 构造WebSocket鉴权请求头 auth_mode=api_key",
+            "doubao_bidi: 构造WebSocket鉴权请求头 auth_mode=api_key",
+            "resource_id=seed-tts-1.0"
+          ],
+          "timeout_ms": 30000
+        },
+        { "action": "expect_no_ws", "type": "service_status", "payload": { "status": "failed" }, "timeout_ms": 1000 },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 },
+        { "action": "disconnect", "wait_ms": 300 }
+      ]
+    }
+  ]
+}

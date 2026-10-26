@@ -1,0 +1,55 @@
+{
+  "id": "llm-late-unsupported-tool-single-reply",
+  "name": "LLM 迟到未知工具单回复守护",
+  "area": "LLM / TTS",
+  "version": "1.0.0",
+  "description": "通过 /test 专属的 request-scoped LLM 流夹具，让主模型先输出完整可播回答，再输出未知工具 JSON；验收服务端保留第一套回答并抑制递归 fallback。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "module.llm-late-unsupported-tool-single-reply",
+      "label": "LLM · 迟到未知工具只保留一套回答",
+      "description": "构造“十二生肖正文已进入 TTS，随后出现 knowledge_api_query”流，断言 suppression 日志、正常 TTS complete 和 durable assistant，并确认没有启动 unsupported-tool 递归兜底。",
+      "precondition": "本地 /test WebSocket、可用 TTS、Dev REST 日志能力；LLM 流 fixture 仅作用于本次连接，不修改 Nacos。",
+      "stability": "beta",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        {
+          "action": "connect_ws",
+          "path": "/test",
+          "query": {
+            "llm_stream_fixture": "late_unsupported_tool"
+          }
+        },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "send_text", "text": "你知道12生肖都有哪12个吗？" },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "timeout_ms": 90000 },
+        { "action": "expect_binary", "timeout_ms": 45000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "ws_lab_llm_stream_fixture name=late_unsupported_tool",
+            "llm_tool_fallback|suppressed",
+            "tool=knowledge_api_query",
+            "reason=reply_accepted_before_tool",
+            "accepted_before_tool=true",
+            "assistant_store_policy"
+          ],
+          "timeout_ms": 120000
+        },
+        {
+          "action": "log_expect_absent",
+          "keywords": [
+            "不支持的函数调用: knowledge_api_query, 启动兜底回复",
+            "llm_empty_fallback"
+          ],
+          "timeout_ms": 1800
+        },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 }
+      ]
+    }
+  ]
+}

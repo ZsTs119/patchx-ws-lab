@@ -1,0 +1,281 @@
+{
+  "id": "ctyun-provider-business-smoke",
+  "name": "CTYun 真实业务单客户验收",
+  "area": "LLM Provider",
+  "version": "1.0.0",
+  "description": "在 L0/L1/L2 已通过 runtime API 切到 CTYun 后，验证真实单轮、多轮上下文、函数工具、三路投机以及打断重连链路。场景会排空开机/恢复问候，并检查深度思考、联网搜索和显式缓存默认关闭。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "ctyun.single-turn-chat",
+      "label": "CTYun · 单轮文本与 TTS",
+      "description": "验证 CTYun 主模型产生可见正文、TTS 音频和最终 stop；LLM emotion 控制帧不作为轮次完成条件。",
+      "stability": "strict",
+      "suite": "ctyun",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "drain_ws", "quiet_ms": 1500, "min_wait_ms": 5000, "timeout_ms": 20000 },
+        {
+          "action": "send_text",
+          "text": "这是电信模型单轮验收。请只用一句自然的中文介绍你能如何陪伴用户。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "timeout_ms": 70000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "timeout_ms": 90000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "[LLMTrace] 请求",
+            "provider=ctyun",
+            "temperature=1.1",
+            "top_p=0.9",
+            "max_tokens=512",
+            "presence_penalty=0.3",
+            "repetition_penalty=1.1",
+            "enable_thinking=false",
+            "enable_search=false",
+            "context_cache_enabled=false"
+          ],
+          "timeout_ms": 120000
+        },
+        {
+          "action": "log_expect_absent",
+          "keywords": [
+            "enable_thinking=true",
+            "enable_search=true",
+            "reasoning_content"
+          ],
+          "timeout_ms": 500
+        },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 }
+      ]
+    },
+    {
+      "id": "ctyun.multi-turn-context",
+      "label": "CTYun · 三轮上下文承接",
+      "description": "用纯合成编号验证同一连接内三轮上下文承接，不依赖真实用户信息。",
+      "stability": "strict",
+      "suite": "ctyun",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "drain_ws", "quiet_ms": 1500, "min_wait_ms": 5000, "timeout_ms": 20000 },
+        {
+          "action": "send_text",
+          "text": "我们约定今天的暗号是 PX-3729。请用一句完整中文句子确认，句中必须包含这个暗号。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "timeout_ms": 70000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "timeout_ms": 90000 },
+        {
+          "action": "send_text",
+          "text": "先换个话题：用一句话说说夏天的晚风。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "timeout_ms": 70000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "timeout_ms": 90000 },
+        {
+          "action": "send_text",
+          "text": "按我们刚才的约定，请用一句完整中文句子回答今天的暗号，句中必须包含暗号，不要扩展别的话题。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "payload_text_contains": "PX-3729",
+          "timeout_ms": 70000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "timeout_ms": 90000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "LLM上下文 round=3",
+            "provider=ctyun"
+          ],
+          "timeout_ms": 120000
+        },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 }
+      ]
+    },
+    {
+      "id": "ctyun.function-tool",
+      "label": "CTYun · L1 函数协议探针",
+      "description": "通过 L0/L1/L2 原子更新接口重新校验当前 CTYun 配置；L1 校验会强制指定 llm_level_probe tool_choice，只有返回正确 OpenAI tool_calls 才会成功。",
+      "stability": "strict",
+      "suite": "ctyun",
+      "auto_connect": false,
+      "steps": [
+        {
+          "action": "rest_request",
+          "method": "PUT",
+          "path": "/api/v1/llm-levels",
+          "body": {
+            "selections": [
+              { "level": "L0", "provider": "ctyun", "model_id": "qwen3.6-flash" },
+              { "level": "L1", "provider": "ctyun", "model_id": "qwen3.6-flash" },
+              { "level": "L2", "provider": "ctyun", "model_id": "qwen3.6-flash" }
+            ],
+            "updated_by": "ws-lab-ctyun-function-probe"
+          },
+          "timeout_ms": 60000,
+          "expect_status": 200,
+          "expect_ok": true,
+          "expect_json": {
+            "code": 200,
+            "data.validation.valid": true,
+            "data.effective.levels.L0.provider": "ctyun",
+            "data.effective.levels.L1.provider": "ctyun",
+            "data.effective.levels.L2.provider": "ctyun"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ctyun.l0-l1-l2-speculative",
+      "label": "CTYun · L0/L1/L2 三路投机",
+      "description": "要求三档已在一次 batch PUT 中切至 CTYun，验证三候选启动、唯一赢家、loser 取消和单次最终 TTS。",
+      "stability": "strict",
+      "suite": "ctyun",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "drain_ws", "quiet_ms": 1500, "min_wait_ms": 5000, "timeout_ms": 20000 },
+        {
+          "action": "send_text",
+          "text": "请用一句简短自然的话描述夏天傍晚的晚风，不要调用工具。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "timeout_ms": 90000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "speculative|begin",
+            "candidates=l0,l1,l2",
+            "speculative|winner_tts_index"
+          ],
+          "timeout_ms": 120000
+        },
+        {
+          "action": "log_expect",
+          "any_keywords": [
+            "speculative|l0_pass",
+            "speculative|l1_pass",
+            "speculative|l2_pass"
+          ],
+          "timeout_ms": 120000
+        },
+        {
+          "action": "log_expect",
+          "any_keywords": [
+            "cancel slow llm",
+            "cancel fast llm",
+            "取消L2 LLM流"
+          ],
+          "timeout_ms": 120000
+        },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "provider=ctyun",
+            "enable_thinking=false",
+            "enable_search=false"
+          ],
+          "min_matches": 3,
+          "timeout_ms": 120000
+        },
+        { "action": "expect_no_ws", "type": "tts", "state": "sentence_start", "timeout_ms": 1500 },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 }
+      ]
+    },
+    {
+      "id": "ctyun.interrupt-reconnect",
+      "label": "CTYun · 打断后同身份重连",
+      "description": "长回复中主动打断并断开，同一身份重连后验证新轮仍走 CTYun，旧轮不再继续下发。",
+      "stability": "strict",
+      "suite": "ctyun",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "drain_ws", "quiet_ms": 1500, "min_wait_ms": 5000, "timeout_ms": 20000 },
+        {
+          "action": "send_text",
+          "text": "请用较慢节奏讲一个至少六句话的纯虚构小故事，我会在中途打断。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "timeout_ms": 90000
+        },
+        { "action": "send_json", "payload": { "type": "interrupt" } },
+        { "action": "wait_ws", "type": "interrupt_complete", "timeout_ms": 10000 },
+        { "action": "expect_no_ws", "type": "tts", "state": "sentence_start", "timeout_ms": 1200 },
+        { "action": "disconnect", "wait_ms": 500 },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "drain_ws", "quiet_ms": 1500, "min_wait_ms": 5000, "timeout_ms": 20000 },
+        {
+          "action": "send_text",
+          "text": "重连验收：请只回复“重连成功”，并正常出声。"
+        },
+        {
+          "action": "wait_ws",
+          "type": "tts",
+          "state": "sentence_start",
+          "payload_text_non_empty": true,
+          "payload_text_contains": "重连成功",
+          "timeout_ms": 90000
+        },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "provider=ctyun",
+            "latency_round_summary"
+          ],
+          "timeout_ms": 120000
+        },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 }
+      ]
+    }
+  ]
+}

@@ -4,6 +4,8 @@ const DEFAULT_PROFILE = {
   format: "opus",
   sampleRate: 24000,
   frameDuration: 60,
+  deliveryMode: "paced",
+  musicDeliveryMode: "paced",
   channels: 1,
   frameSamples: 1440
 };
@@ -28,11 +30,20 @@ export class DownlinkAudioPlayer {
     this.sources = new Set();
     this.cancelledSources = new WeakSet();
     this.statsData = createStats();
+    this.lifecycleStatsBaseline = null;
+    this.lifecycleStatsMax = createLifecycleMaxStats();
+    this.lifecycleProfile = null;
+    this.lifecycleMeta = null;
+    this.activeTtsType = "";
+    this.activeMediaType = "";
+    this.pendingMediaContext = null;
+    this.connectionGeneration = 0;
     this.initialBufferMs = 180;
     this.fullDuplexInitialBufferMs = 300;
     this.resumeLeadMs = 80;
     this.lowWatermarkMs = 120;
     this.maxBufferMs = 1200;
+    this.maxBurstPendingMs = 60000;
     this.micActive = false;
     this.sentenceScheduledFrames = 0;
     this.outputGain = null;
@@ -54,6 +65,31 @@ export class DownlinkAudioPlayer {
     this.lastTtsStartAtMs = 0;
     this.artifactGuardEnabled = false;
     this.platformSnapshot = null;
+  }
+
+  handleConnectionHello() {
+    this.connectionGeneration += 1;
+    this.pendingMediaContext = null;
+    this.lifecycleProfile = null;
+    this.lifecycleMeta = null;
+  }
+
+  handleMediaControl(payload = {}) {
+    if (!payload || typeof payload !== "object") return;
+    const type = String(payload.type || "");
+    const ttsType = String(payload.tts_type || "").trim().toLowerCase();
+    let mediaType = "";
+    if (type === "playmusic" && ttsType === "music" && !payload.url) {
+      mediaType = "music";
+    } else if (type === "playwhitenoise" && (ttsType === "music" || !ttsType)) {
+      mediaType = "white_noise";
+    }
+    if (!mediaType) return;
+    this.pendingMediaContext = {
+      mediaType,
+      talkRound: normalizeTalkRound(payload.talk_rounds),
+      connectionGeneration: this.connectionGeneration
+    };
   }
 
   async unlock() {
@@ -94,8 +130,23 @@ export class DownlinkAudioPlayer {
       this.recordCodecMarker(payload.audio_codec);
     }
     if (state === "start") {
+      this.refreshProfile();
+      const ttsType = normalizeTtsType(payload.tts_type);
+      const mediaType = this.consumePendingMediaType(payload, ttsType);
       this.clear("tts_start", { keepUnlocked: true, keepStats: true });
       this.ttsActive = true;
+      this.activeTtsType = ttsType;
+      this.activeMediaType = mediaType;
+      this.lifecycleProfile = { ...this.profile };
+      this.lifecycleMeta = {
+        ttsType,
+        mediaType,
+        effectiveDeliveryMode: this.effectiveDeliveryMode(ttsType, mediaType, this.lifecycleProfile),
+        talkRound: normalizeTalkRound(payload.talk_rounds),
+        connectionGeneration: this.connectionGeneration
+      };
+      this.lifecycleStatsBaseline = snapshotCumulativeStats(this.statsData);
+      this.lifecycleStatsMax = createLifecycleMaxStats();
       this.sentenceScheduledFrames = 0;
       this.playbackGeneration += 1;
       this.lastTtsStartAtMs = nowMs();
@@ -110,6 +161,9 @@ export class DownlinkAudioPlayer {
     }
     if (state === "sentence_start") {
       this.ttsActive = true;
+      if (!this.activeTtsType) {
+        this.activeTtsType = normalizeTtsType(payload.tts_type);
+      }
       this.sentenceScheduledFrames = 0;
       this.dropBinaryUntilNextStart = false;
       this.acceptBinaryUntilMs = 0;
@@ -139,7 +193,11 @@ export class DownlinkAudioPlayer {
     this.statsData.receivedFrames += 1;
     this.statsData.receivedBytes += arrayBuffer?.byteLength || 0;
     if (!arrayBuffer?.byteLength) return this.stats();
-    this.refreshProfile();
+    if (!this.lifecycleProfile) {
+      this.refreshProfile();
+    } else {
+      this.profile = { ...this.lifecycleProfile };
+    }
     if (!this.canAcceptBinaryFrame()) {
       this.statsData.droppedFrames += 1;
       this.statsData.lateFrameDroppedCount += 1;
@@ -171,9 +229,20 @@ export class DownlinkAudioPlayer {
       this.statsData.decodedFrames += 1;
       this.statsData.decodeTotalMs += decodeMs;
       this.statsData.decodeMaxMs = Math.max(this.statsData.decodeMaxMs, decodeMs);
+      this.lifecycleStatsMax.decodeMaxMs = Math.max(this.lifecycleStatsMax.decodeMaxMs, decodeMs);
       const prepared = this.prepareDecodedBuffer(buffer);
+      const preparedDurationMs = prepared.duration * 1000;
+      if (this.effectiveDeliveryMode() !== "paced" && this.pendingMs + preparedDurationMs > this.maxBurstPendingMs) {
+        this.statsData.capacityExceededCount += 1;
+        this.statsData.droppedFrames += 1;
+        this.statsData.lastDropReason = "burst_pending_capacity";
+        this.updateStatusAfterQueue();
+        return this.stats();
+      }
       this.pendingBuffers.push(prepared);
-      this.pendingMs += prepared.duration * 1000;
+      this.pendingMs += preparedDurationMs;
+      this.statsData.pendingMsMax = Math.max(this.statsData.pendingMsMax, Math.round(this.pendingMs));
+      this.lifecycleStatsMax.pendingMsMax = Math.max(this.lifecycleStatsMax.pendingMsMax, Math.round(this.pendingMs));
       if (this.pendingMs >= this.effectiveInitialBufferMs() || !this.ttsActive) {
         this.flushPending();
       } else {
@@ -207,6 +276,18 @@ export class DownlinkAudioPlayer {
     this.forceNextFadeIn = true;
     if (!options.keepStats) {
       this.statsData = createStats();
+      this.lifecycleStatsBaseline = null;
+      this.lifecycleStatsMax = createLifecycleMaxStats();
+      this.lifecycleProfile = null;
+      this.lifecycleMeta = null;
+      this.activeTtsType = "";
+      this.activeMediaType = "";
+    }
+    if (reason !== "tts_start") {
+      this.pendingMediaContext = null;
+    }
+    if (reason === "disconnect" || reason === "auth_logout" || reason === "auth_profile_change") {
+      this.connectionGeneration += 1;
     }
     this.statsData.lastClearReason = reason;
     if (!options.keepUnlocked) {
@@ -216,31 +297,45 @@ export class DownlinkAudioPlayer {
     this.setStatus(this.statusForIdle());
   }
 
-  stats() {
+  stats(options = {}) {
     if (this.limiter && Number.isFinite(this.limiter.reduction)) {
-      this.statsData.limiterReductionMaxDb = Math.max(this.statsData.limiterReductionMaxDb, Math.abs(this.limiter.reduction));
+      const reduction = Math.abs(this.limiter.reduction);
+      this.statsData.limiterReductionMaxDb = Math.max(this.statsData.limiterReductionMaxDb, reduction);
+      this.lifecycleStatsMax.limiterReductionMaxDb = Math.max(this.lifecycleStatsMax.limiterReductionMaxDb, reduction);
     }
+    const scope = options.scope || options.stats_scope || "global";
+    const scopedStats = scope === "current_lifecycle"
+      ? currentLifecycleStats(this.statsData, this.lifecycleStatsBaseline, this.lifecycleStatsMax)
+      : this.statsData;
+    const activeProfile = this.lifecycleProfile || this.profile;
     const queueDelayMs = this.context
       ? Math.max(0, Math.round((this.nextPlayTime - this.context.currentTime) * 1000 + this.pendingMs))
       : Math.round(this.pendingMs);
-    const decodeAvgMs = this.statsData.decodedFrames
-      ? Math.round(this.statsData.decodeTotalMs / this.statsData.decodedFrames)
+    const decodeAvgMs = scopedStats.decodedFrames
+      ? Math.round(scopedStats.decodeTotalMs / scopedStats.decodedFrames)
       : 0;
     return {
-      ...this.statsData,
+      ...scopedStats,
+      scope,
       status: this.status,
       unlocked: this.unlocked,
       muted: this.muted,
       codec: this.currentCodec(),
-      sampleRate: this.profile.sampleRate,
-      frameDuration: this.profile.frameDuration,
+      sampleRate: activeProfile.sampleRate,
+      frameDuration: activeProfile.frameDuration,
+      deliveryMode: activeProfile.deliveryMode,
+      musicDeliveryMode: activeProfile.musicDeliveryMode,
+      effectiveDeliveryMode: this.lifecycleMeta?.effectiveDeliveryMode || this.effectiveDeliveryMode(),
+      ttsType: this.lifecycleMeta?.ttsType || this.activeTtsType,
+      mediaType: this.lifecycleMeta?.mediaType || this.activeMediaType,
       decodeAvgMs,
-      decodeMaxMs: Math.round(this.statsData.decodeMaxMs),
+      decodeMaxMs: Math.round(scopedStats.decodeMaxMs),
       micActive: this.micActive,
       initialBufferMs: this.effectiveInitialBufferMs(),
       resumeLeadMs: this.resumeLeadMs,
       lowWatermarkMs: this.lowWatermarkMs,
       maxBufferMs: this.maxBufferMs,
+      maxBurstPendingMs: this.maxBurstPendingMs,
       outputGain: this.outputGainValue,
       limiterEnabled: this.limiterEnabled,
       limiterThresholdDb: this.limiterThresholdDb,
@@ -249,8 +344,34 @@ export class DownlinkAudioPlayer {
       artifactGuardEnabled: this.artifactGuardEnabled,
       playbackGeneration: this.playbackGeneration,
       platform: this.platformSnapshot || this.updatePlatformSnapshot(),
-      queueDelayMs
+      queueDelayMs,
+      pendingFrameCount: this.pendingBuffers.length,
+      scheduledSourceCount: this.sources.size
     };
+  }
+
+  effectiveDeliveryMode(ttsType = this.activeTtsType, mediaType = this.activeMediaType, profile = this.lifecycleProfile || this.profile) {
+    if (ttsType === "text" && profile?.deliveryMode === "burst") {
+      return "burst";
+    }
+    if (ttsType === "music" && mediaType === "music" && profile?.musicDeliveryMode === "windowed_burst") {
+      return "windowed_burst";
+    }
+    return "paced";
+  }
+
+  consumePendingMediaType(payload, ttsType) {
+    if (ttsType !== "music") return "";
+    const pending = this.pendingMediaContext;
+    this.pendingMediaContext = null;
+    if (!pending || pending.connectionGeneration !== this.connectionGeneration) {
+      return "unknown";
+    }
+    const startRound = normalizeTalkRound(payload?.talk_rounds);
+    if (pending.talkRound !== null && startRound !== null && pending.talkRound !== startRound) {
+      return "unknown";
+    }
+    return pending.mediaType;
   }
 
   setPlaybackTuning(options = {}) {
@@ -396,6 +517,19 @@ export class DownlinkAudioPlayer {
 
   flushPending() {
     if (!this.pendingBuffers.length || !this.context || !this.unlocked || this.muted) return;
+    if (this.effectiveDeliveryMode() !== "paced") {
+      while (this.pendingBuffers.length) {
+        const scheduledLeadMs = this.nextPlayTime
+          ? Math.max(0, (this.nextPlayTime - this.context.currentTime) * 1000)
+          : 0;
+        if (this.sources.size && scheduledLeadMs >= this.maxBufferMs) break;
+        const buffer = this.pendingBuffers.shift();
+        this.pendingMs = Math.max(0, this.pendingMs - buffer.duration * 1000);
+        this.scheduleBuffer(buffer);
+      }
+      this.updateStatusAfterQueue();
+      return;
+    }
     const buffers = this.pendingBuffers;
     this.pendingBuffers = [];
     this.pendingMs = 0;
@@ -423,7 +557,7 @@ export class DownlinkAudioPlayer {
       this.nextPlayTime = now + this.resumeLeadMs / 1000;
       this.forceNextFadeIn = true;
     }
-    if ((this.nextPlayTime - now) * 1000 > this.maxBufferMs) {
+    if (this.effectiveDeliveryMode() === "paced" && (this.nextPlayTime - now) * 1000 > this.maxBufferMs) {
       const dropped = this.stopScheduledSources("queue_overflow");
       this.statsData.droppedFrames += Math.max(1, dropped);
       this.statsData.lastDropReason = "queue_overflow";
@@ -441,14 +575,24 @@ export class DownlinkAudioPlayer {
         return;
       }
       this.statsData.playedFrames += 1;
+      this.flushPending();
       this.updateStatusAfterQueue();
     };
     source.start(this.nextPlayTime);
     this.sources.add(source);
     this.statsData.activeSourceCountMax = Math.max(this.statsData.activeSourceCountMax, this.sources.size);
+    this.lifecycleStatsMax.activeSourceCountMax = Math.max(this.lifecycleStatsMax.activeSourceCountMax, this.sources.size);
     this.statsData.scheduledFrames += 1;
     this.sentenceScheduledFrames += 1;
     this.nextPlayTime += buffer.duration;
+    this.statsData.scheduledLeadMsMax = Math.max(
+      this.statsData.scheduledLeadMsMax,
+      Math.round(Math.max(0, (this.nextPlayTime - now) * 1000))
+    );
+    this.lifecycleStatsMax.scheduledLeadMsMax = Math.max(
+      this.lifecycleStatsMax.scheduledLeadMsMax,
+      Math.round(Math.max(0, (this.nextPlayTime - now) * 1000))
+    );
     this.setStatus("playing");
   }
 
@@ -478,6 +622,7 @@ export class DownlinkAudioPlayer {
     this.statsData.clippingSampleCount += clipping;
     if (clipping) this.statsData.clippingFrameCount += 1;
     this.statsData.peakDbMax = Math.max(this.statsData.peakDbMax, peakDb);
+    this.lifecycleStatsMax.peakDbMax = Math.max(this.lifecycleStatsMax.peakDbMax, peakDb);
     this.statsData.rmsDbLast = rmsDb;
     this.statsData.clippingSampleRatio = this.statsData.analyzedSampleCount
       ? this.statsData.clippingSampleCount / this.statsData.analyzedSampleCount
@@ -485,6 +630,7 @@ export class DownlinkAudioPlayer {
     if (this.hasLastBoundaryTailSample) {
       const jump = Math.abs(samples[0] - this.lastBoundaryTailSample);
       this.statsData.boundaryJumpMax = Math.max(this.statsData.boundaryJumpMax, roundTo(jump, 4));
+      this.lifecycleStatsMax.boundaryJumpMax = Math.max(this.lifecycleStatsMax.boundaryJumpMax, roundTo(jump, 4));
       if (jump >= this.boundaryJumpThreshold) {
         this.statsData.boundaryJumpCount += 1;
       }
@@ -640,12 +786,12 @@ export class DownlinkAudioPlayer {
       this.setStatus("muted");
       return;
     }
-    if (this.pendingBuffers.length) {
-      this.setStatus("buffering");
-      return;
-    }
     if (this.sources.size) {
       this.setStatus("playing");
+      return;
+    }
+    if (this.pendingBuffers.length) {
+      this.setStatus("buffering");
       return;
     }
     this.setStatus("ready");
@@ -692,6 +838,9 @@ function createStats() {
     smoothedBoundaryCount: 0,
     lateFrameDroppedCount: 0,
     activeSourceCountMax: 0,
+    pendingMsMax: 0,
+    scheduledLeadMsMax: 0,
+    capacityExceededCount: 0,
     limiterReductionMaxDb: 0,
     profileMismatchCount: 0,
     batchedFrameCount: 0,
@@ -715,6 +864,10 @@ function normalizeProfile(profile) {
     format: normalizeCodec(profile.format || DEFAULT_PROFILE.format),
     sampleRate,
     frameDuration,
+    deliveryMode: normalizeDeliveryMode(profile.deliveryMode || profile.delivery_mode || DEFAULT_PROFILE.deliveryMode),
+    musicDeliveryMode: normalizeMusicDeliveryMode(
+      profile.musicDeliveryMode || profile.music_delivery_mode || DEFAULT_PROFILE.musicDeliveryMode
+    ),
     channels: 1,
     frameSamples: Math.round(sampleRate * frameDuration / 1000)
   };
@@ -723,6 +876,81 @@ function normalizeProfile(profile) {
 function normalizeCodec(value) {
   const codec = String(value || "").toLowerCase();
   return codec === "pcm" ? "pcm" : "opus";
+}
+
+function normalizeDeliveryMode(value) {
+  return String(value || "").trim().toLowerCase() === "burst" ? "burst" : "paced";
+}
+
+function normalizeMusicDeliveryMode(value) {
+  return String(value || "").trim().toLowerCase() === "windowed_burst" ? "windowed_burst" : "paced";
+}
+
+function normalizeTalkRound(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const round = Number(value);
+  return Number.isInteger(round) && round >= 0 ? round : null;
+}
+
+function normalizeTtsType(value) {
+  const type = String(value || "").trim().toLowerCase();
+  if (type === "text" || type === "music" || type === "stream" || type === "online_audio") {
+    return type;
+  }
+  return type || "unknown";
+}
+
+const LIFECYCLE_CUMULATIVE_STAT_KEYS = [
+  "receivedFrames",
+  "receivedBytes",
+  "scheduledFrames",
+  "playedFrames",
+  "droppedFrames",
+  "underflowCount",
+  "startupUnderflowCount",
+  "midSentenceUnderflowCount",
+  "lowWatermarkCount",
+  "decodedFrames",
+  "decodeTotalMs",
+  "analyzedSampleCount",
+  "clippingSampleCount",
+  "clippingFrameCount",
+  "boundaryJumpCount",
+  "smoothedBoundaryCount",
+  "lateFrameDroppedCount",
+  "capacityExceededCount",
+  "profileMismatchCount",
+  "batchedFrameCount",
+  "decodeErrors"
+];
+
+function snapshotCumulativeStats(stats) {
+  return Object.fromEntries(LIFECYCLE_CUMULATIVE_STAT_KEYS.map((key) => [key, Number(stats?.[key]) || 0]));
+}
+
+function createLifecycleMaxStats() {
+  return {
+    decodeMaxMs: 0,
+    pendingMsMax: 0,
+    scheduledLeadMsMax: 0,
+    activeSourceCountMax: 0,
+    peakDbMax: -120,
+    boundaryJumpMax: 0,
+    limiterReductionMaxDb: 0
+  };
+}
+
+function currentLifecycleStats(stats, baseline, maxima) {
+  if (!baseline) return { ...createStats() };
+  const current = { ...stats };
+  for (const key of LIFECYCLE_CUMULATIVE_STAT_KEYS) {
+    current[key] = Math.max(0, (Number(stats?.[key]) || 0) - (Number(baseline[key]) || 0));
+  }
+  Object.assign(current, maxima || createLifecycleMaxStats());
+  current.clippingSampleRatio = current.analyzedSampleCount
+    ? current.clippingSampleCount / current.analyzedSampleCount
+    : 0;
+  return current;
 }
 
 function clampNumber(value, min, max, fallback) {

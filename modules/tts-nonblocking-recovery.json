@@ -1,0 +1,165 @@
+{
+  "id": "tts-nonblocking-recovery",
+  "name": "TTS 非阻塞恢复边界",
+  "area": "音频",
+  "version": "1.0.0",
+  "description": "通过 dev-only WS Lab fault hook 验证 TTS 连接级 provider 重建、TTS 队列熔断、audio_prepare 熔断都不会阻塞 WebSocket 主流程，并按 service_status 协议通知失败。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "module.tts-nonblocking-recovery-reset-provider",
+      "label": "TTS · 连接级 provider 重建后仍下发",
+      "description": "hello 后通过 fault hook 移除当前连接级 TTS 实例，下一轮文本请求必须重新创建连接级 provider，并完成 sentence_start、binary、sentence_end、stop。",
+      "precondition": "本地或测试环境 Nacos 关闭；asr_resilience.ws_lab_fault_hooks.enabled=true；TTS 使用 doubao_bidi 或其他可用 provider。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        { "action": "set_audio_profile", "profile": { "format": "opus", "sample_rate": 16000, "frame_duration": 60 } },
+        { "action": "set_playback_profile", "profile": { "format": "opus", "sample_rate": 24000, "frame_duration": 40 } },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/tts",
+          "body": {
+            "operation": "reset_connection_tts",
+            "device_id": "{{device_id}}",
+            "user_id": "{{user_id}}",
+            "session_id": "{{session_id}}"
+          },
+          "expect_status": 200,
+          "expect_json": {
+            "code": 200,
+            "data.operation": "reset_connection_tts"
+          },
+          "expect_number_min": {
+            "data.matched": 1
+          },
+          "timeout_ms": 12000
+        },
+        {
+          "action": "send_text",
+          "text": "请只回复一句中文：TTS连接重建后仍然可以正常出声。"
+        },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "timeout_ms": 70000 },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_end", "timeout_ms": 70000 },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 90000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "ws_lab_tts_fault reset_connection_tts completed",
+            "latency_round_summary",
+            "tts_provider_result kind=success"
+          ],
+          "timeout_ms": 60000
+        },
+        { "action": "expect_no_ws", "type": "service_status", "payload": { "status": "failed" }, "timeout_ms": 1500 },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.tts-nonblocking-recovery-tts-queue-fault",
+      "label": "TTS · 队列熔断后 service_status",
+      "description": "在下一轮文本前注入 TTS 队列 unhealthy，验证 TTS 入队快速失败、发送 service_status failed，连接不被关闭。",
+      "precondition": "本地或测试环境 Nacos 关闭；asr_resilience.ws_lab_fault_hooks.enabled=true；service_status_ws.enabled=true。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/tts",
+          "body": {
+            "operation": "tts_queue_unhealthy",
+            "device_id": "{{device_id}}",
+            "user_id": "{{user_id}}",
+            "session_id": "{{session_id}}"
+          },
+          "expect_status": 200,
+          "expect_json": {
+            "code": 200,
+            "data.operation": "tts_queue_unhealthy"
+          },
+          "expect_number_min": {
+            "data.matched": 1
+          },
+          "timeout_ms": 12000
+        },
+        {
+          "action": "send_text",
+          "text": "请回复一句话，用来验证TTS队列熔断后主连接不阻塞。"
+        },
+        { "action": "wait_ws", "type": "service_status", "payload": { "service": "tts", "status": "failed", "reason": "synthesize_failed" }, "timeout_ms": 90000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "tts_queue_unhealthy reason=ws_lab_fault",
+            "tts_enqueue_rejected_unhealthy"
+          ],
+          "timeout_ms": 60000
+        },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.tts-nonblocking-recovery-audio-prepare-fault",
+      "label": "TTS · audio_prepare 熔断后 service_status",
+      "description": "注入 audio_prepare unhealthy 后发送一轮文本，验证 TTS provider 可完成但音频入队被快速拒绝，并通过 service_status 通知，不阻塞后续 WebSocket。",
+      "precondition": "本地或测试环境 Nacos 关闭；asr_resilience.ws_lab_fault_hooks.enabled=true；service_status_ws.enabled=true；TTS provider 可用。",
+      "stability": "strict",
+      "suite": "regression",
+      "auto_connect": false,
+      "steps": [
+        { "action": "set_audio_profile", "profile": { "format": "opus", "sample_rate": 16000, "frame_duration": 60 } },
+        { "action": "set_playback_profile", "profile": { "format": "opus", "sample_rate": 24000, "frame_duration": 40 } },
+        { "action": "connect_ws" },
+        { "action": "send_hello", "set": { "client_source": "app" } },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        {
+          "action": "rest_request",
+          "method": "POST",
+          "path": "/api/v1/dev/ws-lab/faults/tts",
+          "body": {
+            "operation": "audio_prepare_unhealthy",
+            "device_id": "{{device_id}}",
+            "user_id": "{{user_id}}",
+            "session_id": "{{session_id}}"
+          },
+          "expect_status": 200,
+          "expect_json": {
+            "code": 200,
+            "data.operation": "audio_prepare_unhealthy"
+          },
+          "expect_number_min": {
+            "data.matched": 1
+          },
+          "timeout_ms": 12000
+        },
+        {
+          "action": "send_text",
+          "text": "请只回复一句中文，用来验证音频预处理队列熔断后不会卡住主流程。"
+        },
+        { "action": "wait_ws", "type": "service_status", "payload": { "service": "tts", "status": "failed", "reason": "synthesize_failed" }, "timeout_ms": 120000 },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "audio_prepare_unhealthy reason=ws_lab_fault",
+            "audio_enqueue_rejected_unhealthy"
+          ],
+          "timeout_ms": 60000
+        },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    }
+  ]
+}

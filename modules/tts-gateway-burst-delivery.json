@@ -1,0 +1,169 @@
+{
+  "id": "tts-gateway-burst-delivery",
+  "name": "TTS 网关 paced / burst 下发",
+  "area": "音频",
+  "version": "1.0.0",
+  "description": "用相同用户输入和 60ms Opus 分帧对比 paced 与 burst：每轮内部验收接收/解码/播放等量，burst 帧间无主动等待，控制消息仍沿用 paced 生命周期，并由有限水库播放器完整排空。跨轮总帧数/字节受 LLM 实际回复影响，不作硬性等量断言。",
+  "actions": [],
+  "scenarios": [
+    {
+      "id": "module.tts-gateway-burst-delivery-paced-60ms",
+      "label": "TTS · paced 60ms 基线",
+      "description": "建立 60ms paced 基线，验收严格帧间隔、生命周期尾部、完整解码播放及零丢帧。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "set_audio_profile", "profile": { "format": "opus", "sample_rate": 16000, "frame_duration": 60 } },
+        { "action": "set_playback_profile", "profile": { "format": "opus", "sample_rate": 24000, "frame_duration": 60, "delivery_mode": "paced" } },
+        { "action": "unlock_playback" },
+        { "action": "reset_playback_stats" },
+        { "action": "connect_ws" },
+        {
+          "action": "send_hello",
+          "set": {
+            "client_source": "app",
+            "audio_params.format": "opus",
+            "audio_params.sample_rate": 16000,
+            "audio_params.channels": 1,
+            "audio_params.frame_duration": 60,
+            "playback_audio_params.format": "opus",
+            "playback_audio_params.sample_rate": 24000,
+            "playback_audio_params.channels": 1,
+            "playback_audio_params.frame_duration": 60,
+            "playback_audio_params.delivery_mode": "paced"
+          }
+        },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "mark_binary_cadence" },
+        {
+          "action": "send_text",
+          "text": "请只回复这句话，不要增加内容：帕奇正在验证连续音频下发模式是否稳定可靠。"
+        },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "timeout_ms": 45000 },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_end", "timeout_ms": 70000 },
+        {
+          "action": "expect_binary_cadence",
+          "frame_duration_ms": 60,
+          "min_frames": 8,
+          "min_p50_ms": 45,
+          "max_p50_ms": 95,
+          "max_burst_count": 0,
+          "max_tail_to_sentence_end_ms": 60,
+          "timeout_ms": 5000
+        },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 90000 },
+        {
+          "action": "expect_playback_stats",
+          "expected_status": "ready",
+          "expected_delivery_mode": "paced",
+          "min_received_frames": 8,
+          "decoded_equals_received": true,
+          "played_equals_received": true,
+          "max_dropped_frames": 0,
+          "max_decode_errors": 0,
+          "max_profile_mismatch": 0,
+          "max_capacity_exceeded": 0,
+          "max_queue_ms": 0,
+          "timeout_ms": 20000
+        },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "tts_audio_pacing",
+            "requested_delivery_mode=paced",
+            "effective_delivery_mode=paced",
+            "pacing_mode=gateway_strict",
+            "frame_duration_ms=60"
+          ],
+          "timeout_ms": 30000
+        },
+        { "action": "expect_no_ws", "type": "service_status", "payload": { "status": "failed" }, "timeout_ms": 1000 },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    },
+    {
+      "id": "module.tts-gateway-burst-delivery-burst-60ms",
+      "label": "TTS · burst 60ms 连续下发",
+      "description": "用与 paced 基线完全相同的用户输入触发文本 TTS，验收 binary burst、生命周期保持、有限水库完整排空及零丢帧。",
+      "stability": "strict",
+      "suite": "feature",
+      "auto_connect": false,
+      "steps": [
+        { "action": "set_audio_profile", "profile": { "format": "opus", "sample_rate": 16000, "frame_duration": 60 } },
+        { "action": "set_playback_profile", "profile": { "format": "opus", "sample_rate": 24000, "frame_duration": 60, "delivery_mode": "burst" } },
+        { "action": "unlock_playback" },
+        { "action": "reset_playback_stats" },
+        { "action": "connect_ws" },
+        {
+          "action": "send_hello",
+          "set": {
+            "client_source": "app",
+            "audio_params.format": "opus",
+            "audio_params.sample_rate": 16000,
+            "audio_params.channels": 1,
+            "audio_params.frame_duration": 60,
+            "playback_audio_params.format": "opus",
+            "playback_audio_params.sample_rate": 24000,
+            "playback_audio_params.channels": 1,
+            "playback_audio_params.frame_duration": 60,
+            "playback_audio_params.delivery_mode": "burst"
+          }
+        },
+        { "action": "wait_ws", "type": "hello", "timeout_ms": 12000 },
+        { "action": "mark_binary_cadence" },
+        {
+          "action": "send_text",
+          "text": "请只回复这句话，不要增加内容：帕奇正在验证连续音频下发模式是否稳定可靠。"
+        },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_start", "timeout_ms": 45000 },
+        { "action": "expect_binary", "timeout_ms": 30000 },
+        { "action": "wait_ws", "type": "tts", "state": "sentence_end", "timeout_ms": 70000 },
+        {
+          "action": "expect_binary_cadence",
+          "frame_duration_ms": 60,
+          "min_frames": 8,
+          "max_p50_ms": 20,
+          "min_burst_count": 7,
+          "max_span_ms": 1000,
+          "min_tail_to_sentence_end_ms": 300,
+          "max_tail_to_sentence_end_ms": 10000,
+          "timeout_ms": 5000
+        },
+        { "action": "wait_ws", "type": "tts", "state": "stop", "reason": "complete", "timeout_ms": 90000 },
+        {
+          "action": "expect_playback_stats",
+          "expected_status": "ready",
+          "expected_delivery_mode": "burst",
+          "min_received_frames": 8,
+          "decoded_equals_received": true,
+          "played_equals_received": true,
+          "max_dropped_frames": 0,
+          "max_decode_errors": 0,
+          "max_profile_mismatch": 0,
+          "max_capacity_exceeded": 0,
+          "max_queue_ms": 0,
+          "timeout_ms": 20000
+        },
+        {
+          "action": "log_expect",
+          "keywords": [
+            "tts_audio_pacing",
+            "requested_delivery_mode=burst",
+            "effective_delivery_mode=burst",
+            "pacing_mode=gateway_burst",
+            "frame_duration_ms=60",
+            "send_interval_ms=0",
+            "lifecycle_target_ms="
+          ],
+          "timeout_ms": 30000
+        },
+        { "action": "expect_no_ws", "type": "service_status", "payload": { "status": "failed" }, "timeout_ms": 1000 },
+        { "action": "expect_no_ws", "type": "goodbye", "timeout_ms": 1000 },
+        { "action": "disconnect", "wait_ms": 200 }
+      ]
+    }
+  ]
+}
