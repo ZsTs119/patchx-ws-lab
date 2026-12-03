@@ -5,10 +5,10 @@ import {
   inferRoleFromDeviceId,
   ROLE_CODES,
   ROLE_OPTIONS
-} from "./core/identity-factory.js?v=20261026-brazil";
-import { AudioStreamer, base64ToBlob, getProfileFromInputs } from "./core/audio-engine.js?v=20261026-brazil";
-import { DownlinkAudioPlayer } from "./core/downlink-audio-player.js?v=20261026-brazil";
-import { DevLabApi } from "./core/dev-lab-api.js?v=20261026-brazil";
+} from "./core/identity-factory.js?v=20261203-test-8001";
+import { AudioStreamer, base64ToBlob, getProfileFromInputs } from "./core/audio-engine.js?v=20261203-test-8001";
+import { DownlinkAudioPlayer } from "./core/downlink-audio-player.js?v=20261203-test-8001";
+import { DevLabApi } from "./core/dev-lab-api.js?v=20261203-test-8001";
 import {
   createFreshRoleIdentity,
   getExternalRoleStorageKey,
@@ -17,19 +17,19 @@ import {
   normalizeExternalAccountKey,
   normalizeExternalRoleRecord,
   saveExternalRoleRecord
-} from "./core/external-role-identity-store.js?v=20261026-brazil";
+} from "./core/external-role-identity-store.js?v=20261203-test-8001";
 import {
   createExternalRoleSwitchController,
   isRuntimeOwnerCurrent
-} from "./core/external-role-switch-controller.js?v=20261026-brazil";
-import { eventText, ProtocolStore } from "./core/protocol-store.js?v=20261026-brazil";
-import { ModuleHost } from "./core/module-host.js?v=20261026-brazil";
-import { ScenarioRunner } from "./core/scenario-runner.js?v=20261026-brazil";
-import { isWsAttemptCancelledError, WsClient } from "./core/ws-client.js?v=20261026-brazil";
-import { WsLabAuthApi } from "./core/ws-lab-auth-api.js?v=20261026-brazil";
-import { enhanceFilePickers } from "./ui/file-picker.js?v=20261026-brazil";
-import { activateTab, bindTabs } from "./ui/tabs.js?v=20261026-brazil";
-import { enhanceSelectControls, refreshSelectControl, refreshSelectControls } from "./ui/select-popover.js?v=20261026-brazil";
+} from "./core/external-role-switch-controller.js?v=20261203-test-8001";
+import { eventText, ProtocolStore } from "./core/protocol-store.js?v=20261203-test-8001";
+import { ModuleHost } from "./core/module-host.js?v=20261203-test-8001";
+import { ScenarioRunner } from "./core/scenario-runner.js?v=20261203-test-8001";
+import { isWsAttemptCancelledError, WsClient } from "./core/ws-client.js?v=20261203-test-8001";
+import { WsLabAuthApi } from "./core/ws-lab-auth-api.js?v=20261203-test-8001";
+import { enhanceFilePickers } from "./ui/file-picker.js?v=20261203-test-8001";
+import { activateTab, bindTabs } from "./ui/tabs.js?v=20261203-test-8001";
+import { enhanceSelectControls, refreshSelectControl, refreshSelectControls } from "./ui/select-popover.js?v=20261203-test-8001";
 
 const STORAGE_KEY = "patchx-ws-lab-v1";
 const MOBILE_ACCOUNT_HINT_KEY = "patchx-ws-lab-mobile-account-hint-v1";
@@ -109,6 +109,13 @@ const builtInEndpointConfigs = [
     label: "小精灵测试环境 6001",
     ws: "wss://ws-lab.patch-x.cn/env/test-6001/ws",
     rest: "https://ws-lab.patch-x.cn/env/test-6001/api/v1/dev/ws-lab",
+    remote: true
+  },
+  {
+    id: "sprite-test-8001",
+    label: "小精灵AI虚拟女友测试环境",
+    ws: "wss://ws-lab.patch-x.cn/env/test-8001/ws",
+    rest: "https://ws-lab.patch-x.cn/env/test-8001/api/v1/dev/ws-lab",
     remote: true
   },
   {
